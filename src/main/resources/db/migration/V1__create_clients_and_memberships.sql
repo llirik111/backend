@@ -11,7 +11,7 @@ CREATE TABLE clients (
 
 CREATE TABLE memberships (
     id BIGSERIAL PRIMARY KEY,
-    client_id BIGINT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+    client_id BIGINT NOT NULL REFERENCES clients(id),
     type VARCHAR(50) NOT NULL,
     status VARCHAR(50) NOT NULL DEFAULT 'ACTIVE',
     start_date DATE NOT NULL,
@@ -24,3 +24,5 @@ CREATE TABLE memberships (
     total_visits INTEGER,
     remaining_visits INTEGER
 );
+
+CREATE INDEX idx_memberships_client_id ON memberships(client_id);

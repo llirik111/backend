@@ -1,4 +1,7 @@
 BASE_URL="http://localhost:8080"
+TODAY=$(date +%Y-%m-%d)
+CHECK_IN_TIME="${TODAY}T12:00:00"
+CHECK_OUT_TIME="${TODAY}T15:00:00"
 
 curl -s -X POST "${BASE_URL}/api/clients" \
   -H "Content-Type: application/json; charset=utf-8" \
@@ -28,36 +31,36 @@ curl -s -X POST "${BASE_URL}/api/clients/6/block"
 
 curl -s -X POST "${BASE_URL}/api/memberships" \
   -H "Content-Type: application/json" \
-  -d '{"clientId":1,"type":"UNLIMITED","startDate":"2026-10-01","durationDays":30,"price":4500}'
+  -d "{\"clientId\":1,\"type\":\"UNLIMITED\",\"startDate\":\"${TODAY}\",\"durationDays\":30,\"price\":4500}"
 
 curl -s -X POST "${BASE_URL}/api/memberships" \
   -H "Content-Type: application/json" \
-  -d '{"clientId":2,"type":"VISIT_BASED","startDate":"2026-10-01","durationDays":60,"totalVisits":10,"price":3500}'
+  -d "{\"clientId\":2,\"type\":\"VISIT_BASED\",\"startDate\":\"${TODAY}\",\"durationDays\":60,\"totalVisits\":10,\"price\":3500}"
 
 curl -s -X POST "${BASE_URL}/api/memberships" \
   -H "Content-Type: application/json" \
-  -d '{"clientId":3,"type":"DAYTIME","startDate":"2026-10-01","durationDays":30,"price":3000}'
+  -d "{\"clientId\":3,\"type\":\"DAYTIME\",\"startDate\":\"${TODAY}\",\"durationDays\":30,\"price\":3000}"
 
 curl -s -X POST "${BASE_URL}/api/memberships" \
   -H "Content-Type: application/json" \
-  -d '{"clientId":4,"type":"UNLIMITED","startDate":"2026-10-01","durationDays":60,"price":8000}'
+  -d "{\"clientId\":4,\"type\":\"UNLIMITED\",\"startDate\":\"${TODAY}\",\"durationDays\":60,\"price\":8000}"
 
 curl -s -X POST "${BASE_URL}/api/memberships/4/freeze" \
   -H "Content-Type: application/json" \
-  -d '{"days":14,"requestDate":"2026-10-15"}'
+  -d "{\"days\":14,\"requestDate\":\"${TODAY}\"}"
 
 curl -s -X POST "${BASE_URL}/api/memberships" \
   -H "Content-Type: application/json" \
-  -d '{"clientId":5,"type":"VISIT_BASED","startDate":"2026-10-01","durationDays":30,"totalVisits":1,"price":600}'
+  -d "{\"clientId\":5,\"type\":\"VISIT_BASED\",\"startDate\":\"${TODAY}\",\"durationDays\":30,\"totalVisits\":1,\"price\":600}"
 
 curl -s -X POST "${BASE_URL}/api/memberships/1/check-in" \
   -H "Content-Type: application/json" \
-  -d '{"preferredLocker":"L-101"}'
+  -d "{\"visitTime\":\"${CHECK_IN_TIME}\",\"preferredLocker\":\"L-101\"}"
 
 curl -s -X POST "${BASE_URL}/api/memberships/2/check-in" \
   -H "Content-Type: application/json" \
-  -d '{"preferredLocker":"L-102"}'
+  -d "{\"visitTime\":\"${CHECK_IN_TIME}\",\"preferredLocker\":\"L-102\"}"
 
 curl -s -X POST "${BASE_URL}/api/visits/2/check-out" \
   -H "Content-Type: application/json" \
-  -d '{"exitTime":"2026-10-29T23:59:00"}'
+  -d "{\"exitTime\":\"${CHECK_OUT_TIME}\"}"

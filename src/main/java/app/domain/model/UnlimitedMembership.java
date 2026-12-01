@@ -36,13 +36,18 @@ public class UnlimitedMembership extends Membership {
     }
 
     public static UnlimitedMembership create(Client client, LocalDate startDate, int durationDays, BigDecimal price) {
-        if (durationDays <= 0) throw new ValidationException("Duration days must be positive");
+        validateDurationDays(durationDays);
         LocalDate start = startDate != null ? startDate : LocalDate.now();
         return new UnlimitedMembership(null, client, MembershipStatus.ACTIVE, start, start.plusDays(durationDays), 0, null, price, Instant.now());
     }
 
     public static UnlimitedMembership create(Long clientId, LocalDate startDate, int durationDays, BigDecimal price) {
         return create(new Client(clientId), startDate, durationDays, price);
+    }
+
+    @Override
+    public MembershipType getType() {
+        return MembershipType.UNLIMITED;
     }
 
     @Override

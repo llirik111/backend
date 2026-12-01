@@ -2,7 +2,6 @@ package app.domain.service;
 
 import app.domain.exception.BusinessRuleException;
 import app.domain.exception.ConflictException;
-import app.domain.exception.NotFoundException;
 import app.domain.exception.ValidationException;
 import app.domain.model.Client;
 import app.domain.model.Membership;
@@ -26,11 +25,13 @@ import java.time.LocalDateTime;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class GymOperationServiceTest {
 
     private ClientRepository clientRepository;
     private MembershipRepository membershipRepository;
+    private InMemoryVisitRepository inMemoryVisitRepository;
     private VisitRepository visitRepository;
     private ClientService clientService;
     private MembershipService membershipService;
@@ -43,13 +44,14 @@ public class GymOperationServiceTest {
     void setUp() {
         clientRepository = InMemoryClientRepository.create();
         membershipRepository = InMemoryMembershipRepository.create();
-        visitRepository = InMemoryVisitRepository.create();
+        inMemoryVisitRepository = new InMemoryVisitRepository();
+        visitRepository = InMemoryVisitRepository.create(inMemoryVisitRepository);
         clientService = new ClientService(clientRepository, membershipRepository, visitRepository);
         membershipService = new MembershipService(membershipRepository, visitRepository, clientService);
         gymOperationService = new GymOperationService(membershipRepository, visitRepository, clientService);
 
         client1 = clientService.createClient("Alice", "+79991111111", "alice@test.com", LocalDate.of(1990, 1, 1));
-        client2 = clientService.createClient("Bob", "+79992222222", "bob@test.com", LocalDate.of(1992, 2, 2));
+        client2 = clientService.createClient("Bob", "+79992222222", "bob@test.com", LocalDate.of(1992, 2, 2), "L-150");
         membership1 = membershipService.createMembership(client1.getId(), MembershipType.UNLIMITED, LocalDate.now().minusDays(1), 30, null, BigDecimal.valueOf(3000));
     }
 
@@ -60,20 +62,32 @@ public class GymOperationServiceTest {
         assertEquals(VisitStatus.IN_PROGRESS, v1.getStatus());
 
         Membership m2 = membershipService.createMembership(client2.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(3000));
-        Visit v2 = gymOperationService.checkIn(m2.getId(), LocalDateTime.now(), "L-150");
+        Visit v2 = gymOperationService.checkIn(m2.getId(), LocalDateTime.now(), null);
         assertEquals("L-150", v2.getLockerNumber());
     }
 
     @Test
-    void testCheckInValidationAndConflicts() {
+    void testCheckInValidationAndSequentialLockerConflict() {
         assertThrows(ValidationException.class, () ->
                 gymOperationService.checkIn(membership1.getId(), LocalDateTime.now(), "L-999"));
         assertThrows(ValidationException.class, () ->
                 gymOperationService.checkIn(membership1.getId(), LocalDateTime.now(), "abc"));
+        assertThrows(ValidationException.class, () ->
+                gymOperationService.checkIn(membership1.getId(), LocalDateTime.now(), "L-0101"));
+        assertThrows(ValidationException.class, () ->
+                gymOperationService.checkIn(membership1.getId(), LocalDateTime.now(), "L-+101"));
+        assertThrows(ValidationException.class, () ->
+                gymOperationService.checkIn(membership1.getId(), LocalDateTime.now(), "l-101"));
 
-        gymOperationService.checkIn(membership1.getId(), LocalDateTime.now(), null);
+        gymOperationService.checkIn(membership1.getId(), LocalDateTime.now(), "L-101");
         assertThrows(ConflictException.class, () ->
                 gymOperationService.checkIn(membership1.getId(), LocalDateTime.now(), null));
+
+        Membership m2 = membershipService.createMembership(client2.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(3000));
+        assertThrows(ConflictException.class, () ->
+                gymOperationService.checkIn(m2.getId(), LocalDateTime.now(), "L-101"));
+        assertThrows(ValidationException.class, () ->
+                gymOperationService.checkIn(m2.getId(), LocalDateTime.now(), "L-0101"));
     }
 
     @Test
@@ -141,11 +155,13 @@ public class GymOperationServiceTest {
     }
 
     @Test
-    void testLockerPoolExhaustion() {
+    void testLockerPoolExhaustionUsesSingleQuery() {
         for (int i = 101; i <= 200; i++) {
             Client c = clientService.createClient("U" + i, "+799" + i + "000", "u" + i + "@t.com", LocalDate.of(1990, 1, 1));
             Membership m = membershipService.createMembership(c.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(1000));
+            inMemoryVisitRepository.lockerQueryCalls.set(0);
             gymOperationService.checkIn(m.getId(), LocalDateTime.now(), null);
+            assertTrue(inMemoryVisitRepository.lockerQueryCalls.get() <= 1);
         }
 
         Client over = clientService.createClient("Over", "+79999999999", "over@t.com", LocalDate.of(1990, 1, 1));

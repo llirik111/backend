@@ -15,7 +15,6 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 
 import java.time.LocalDateTime;
-import java.util.Objects;
 
 @Entity
 @Table(name = "visits")
@@ -43,8 +42,14 @@ public class Visit {
     @Column(name = "status", nullable = false)
     private VisitStatus status;
 
-    @Column(name = "locker_number")
+    @Column(name = "locker_number", nullable = false)
     private String lockerNumber;
+
+    @Column(name = "active_locker", unique = true)
+    private String activeLocker;
+
+    @Column(name = "active_client_id", unique = true)
+    private Long activeClientId;
 
     public Visit() {
     }
@@ -53,13 +58,22 @@ public class Visit {
         if (client == null) throw new ValidationException("Client must not be null");
         if (membership == null) throw new ValidationException("Membership must not be null");
         if (entryTime == null) throw new ValidationException("Entry time must not be null");
+        String validLocker = LockerUtils.normalizeOptional(lockerNumber);
+        if (validLocker == null) throw new ValidationException("Locker number must not be blank");
         this.id = id;
         this.client = client;
         this.membership = membership;
         this.entryTime = entryTime;
         this.exitTime = exitTime;
         this.status = status != null ? status : VisitStatus.IN_PROGRESS;
-        this.lockerNumber = lockerNumber;
+        this.lockerNumber = validLocker;
+        if (this.status == VisitStatus.IN_PROGRESS) {
+            this.activeLocker = validLocker;
+            this.activeClientId = client.getId();
+        } else {
+            this.activeLocker = null;
+            this.activeClientId = null;
+        }
     }
 
     public Visit(Long id, Long clientId, Long membershipId, LocalDateTime entryTime, LocalDateTime exitTime, VisitStatus status, String lockerNumber) {
@@ -80,6 +94,8 @@ public class Visit {
         if (exit.isBefore(this.entryTime)) throw new ValidationException("Exit time cannot be before entry time");
         this.exitTime = exit;
         this.status = VisitStatus.COMPLETED;
+        this.activeLocker = null;
+        this.activeClientId = null;
     }
 
     public Long getId() { return id; }
@@ -94,17 +110,18 @@ public class Visit {
     public LocalDateTime getExitTime() { return exitTime; }
     public VisitStatus getStatus() { return status; }
     public String getLockerNumber() { return lockerNumber; }
+    public String getActiveLocker() { return activeLocker; }
+    public Long getActiveClientId() { return activeClientId; }
 
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
-        if (o == null || getClass() != o.getClass()) return false;
-        Visit visit = (Visit) o;
-        return Objects.equals(id, visit.id);
+        if (!(o instanceof Visit other)) return false;
+        return id != null && id.equals(other.getId());
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id);
+        return Visit.class.hashCode();
     }
 }

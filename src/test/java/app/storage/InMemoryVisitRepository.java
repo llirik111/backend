@@ -11,11 +11,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 public class InMemoryVisitRepository {
     private final Map<Long, Visit> visits = new ConcurrentHashMap<>();
     private final AtomicLong idSequence = new AtomicLong(1);
+    public final AtomicInteger lockerQueryCalls = new AtomicInteger(0);
 
     public Visit save(Visit visit) {
         if (visit.getId() == null) {
@@ -25,8 +27,20 @@ public class InMemoryVisitRepository {
         return visit;
     }
 
+    public Visit saveAndFlush(Visit visit) {
+        return save(visit);
+    }
+
     public Optional<Visit> findById(Long id) {
         return Optional.ofNullable(visits.get(id));
+    }
+
+    public Optional<Visit> findWithDetailsById(Long id) {
+        return findById(id);
+    }
+
+    public Optional<Visit> findByIdForUpdate(Long id) {
+        return findById(id);
     }
 
     public List<Visit> findAll() {
@@ -56,6 +70,16 @@ public class InMemoryVisitRepository {
                 .findFirst();
     }
 
+    public boolean existsByClientId(Long clientId) {
+        if (clientId == null) return false;
+        return visits.values().stream().anyMatch(v -> clientId.equals(v.getClientId()));
+    }
+
+    public boolean existsByMembershipId(Long membershipId) {
+        if (membershipId == null) return false;
+        return visits.values().stream().anyMatch(v -> membershipId.equals(v.getMembershipId()));
+    }
+
     public boolean existsActiveByClientId(Long clientId) {
         if (clientId == null) return false;
         return visits.values().stream()
@@ -69,13 +93,25 @@ public class InMemoryVisitRepository {
     }
 
     public boolean existsActiveWithLocker(String lockerNumber) {
+        lockerQueryCalls.incrementAndGet();
         if (lockerNumber == null) return false;
         return visits.values().stream()
-                .anyMatch(v -> lockerNumber.equalsIgnoreCase(v.getLockerNumber()) && v.getStatus() == VisitStatus.IN_PROGRESS);
+                .anyMatch(v -> lockerNumber.equals(v.getLockerNumber()) && v.getStatus() == VisitStatus.IN_PROGRESS);
+    }
+
+    public List<String> findActiveLockers() {
+        lockerQueryCalls.incrementAndGet();
+        return visits.values().stream()
+                .filter(v -> v.getStatus() == VisitStatus.IN_PROGRESS && v.getLockerNumber() != null)
+                .map(Visit::getLockerNumber)
+                .toList();
     }
 
     public static VisitRepository create() {
-        InMemoryVisitRepository target = new InMemoryVisitRepository();
+        return create(new InMemoryVisitRepository());
+    }
+
+    public static VisitRepository create(InMemoryVisitRepository target) {
         return (VisitRepository) Proxy.newProxyInstance(
                 VisitRepository.class.getClassLoader(),
                 new Class<?>[]{VisitRepository.class},
@@ -85,7 +121,7 @@ public class InMemoryVisitRepository {
                             return m.invoke(target, args);
                         }
                     }
-                    return null;
+                    throw new UnsupportedOperationException("Unimplemented method in InMemoryVisitRepository: " + method.getName());
                 }
         );
     }

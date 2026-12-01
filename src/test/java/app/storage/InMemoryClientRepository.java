@@ -26,18 +26,28 @@ public class InMemoryClientRepository {
         return client;
     }
 
+    public Client saveAndFlush(Client client) {
+        return save(client);
+    }
+
     public Optional<Client> findById(Long id) {
         return Optional.ofNullable(clients.get(id));
     }
 
-    public Optional<Client> findByPhone(String phone) {
-        if (phone == null) return Optional.empty();
-        return clients.values().stream().filter(c -> phone.equalsIgnoreCase(c.getPhone())).findFirst();
+    public Optional<Client> findByIdForUpdate(Long id) {
+        return findById(id);
     }
 
-    public Optional<Client> findByEmail(String email) {
+    public Optional<Client> findByPhone(String phone) {
+        if (phone == null) return Optional.empty();
+        String trimmed = phone.trim();
+        return clients.values().stream().filter(c -> trimmed.equals(c.getPhone())).findFirst();
+    }
+
+    public Optional<Client> findByEmailIgnoreCase(String email) {
         if (email == null) return Optional.empty();
-        return clients.values().stream().filter(c -> email.equalsIgnoreCase(c.getEmail())).findFirst();
+        String trimmed = email.trim();
+        return clients.values().stream().filter(c -> trimmed.equalsIgnoreCase(c.getEmail())).findFirst();
     }
 
     public List<Client> findAll() {
@@ -45,11 +55,11 @@ public class InMemoryClientRepository {
     }
 
     public List<Client> findByFilter(String query, ClientStatus status) {
-        String queryLower = query != null ? query.trim().toLowerCase(Locale.ROOT) : null;
+        String queryLower = (query != null && !query.trim().isEmpty()) ? query.trim().toLowerCase(Locale.ROOT) : null;
         return clients.values().stream()
                 .filter(c -> {
                     if (status != null && c.getStatus() != status) return false;
-                    if (queryLower != null && !queryLower.isEmpty()) {
+                    if (queryLower != null) {
                         return c.getFullName().toLowerCase(Locale.ROOT).contains(queryLower)
                                 || c.getPhone().toLowerCase(Locale.ROOT).contains(queryLower)
                                 || c.getEmail().toLowerCase(Locale.ROOT).contains(queryLower);
@@ -83,7 +93,7 @@ public class InMemoryClientRepository {
                             return m.invoke(target, args);
                         }
                     }
-                    return null;
+                    throw new UnsupportedOperationException("Unimplemented method in InMemoryClientRepository: " + method.getName());
                 }
         );
     }

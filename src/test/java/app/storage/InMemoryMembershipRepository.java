@@ -26,8 +26,24 @@ public class InMemoryMembershipRepository {
         return membership;
     }
 
+    public Membership saveAndFlush(Membership membership) {
+        return save(membership);
+    }
+
     public Optional<Membership> findById(Long id) {
         return Optional.ofNullable(memberships.get(id));
+    }
+
+    public Optional<Long> findClientIdById(Long id) {
+        return findById(id).map(Membership::getClientId);
+    }
+
+    public Optional<Membership> findWithClientById(Long id) {
+        return findById(id);
+    }
+
+    public Optional<Membership> findByIdForUpdate(Long id) {
+        return findById(id);
     }
 
     public List<Membership> findAll() {
@@ -59,10 +75,16 @@ public class InMemoryMembershipRepository {
         return memberships.containsKey(id);
     }
 
-    public boolean existsActiveByClientId(Long clientId) {
+    public boolean existsByClientId(Long clientId) {
+        if (clientId == null) return false;
+        return memberships.values().stream().anyMatch(m -> clientId.equals(m.getClientId()));
+    }
+
+    public boolean existsActiveOrFrozenByClientId(Long clientId) {
         if (clientId == null) return false;
         return memberships.values().stream()
-                .anyMatch(m -> clientId.equals(m.getClientId()) && m.getStatus() == MembershipStatus.ACTIVE);
+                .anyMatch(m -> clientId.equals(m.getClientId())
+                        && (m.getStatus() == MembershipStatus.ACTIVE || m.getStatus() == MembershipStatus.FROZEN));
     }
 
     public static MembershipRepository create() {
@@ -76,7 +98,7 @@ public class InMemoryMembershipRepository {
                             return m.invoke(target, args);
                         }
                     }
-                    return null;
+                    throw new UnsupportedOperationException("Unimplemented method in InMemoryMembershipRepository: " + method.getName());
                 }
         );
     }

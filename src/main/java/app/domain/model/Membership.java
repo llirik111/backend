@@ -22,13 +22,15 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.Objects;
 
 @Entity
 @Table(name = "memberships")
 @Inheritance(strategy = InheritanceType.SINGLE_TABLE)
 @DiscriminatorColumn(name = "type", discriminatorType = DiscriminatorType.STRING)
 public abstract class Membership {
+
+    public static final int MAX_DURATION_DAYS = 3650;
+    public static final BigDecimal MAX_PRICE = new BigDecimal("99999999.99");
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -80,7 +82,7 @@ public abstract class Membership {
         if (client == null) throw new ValidationException("Client must not be null");
         if (startDate == null || endDate == null) throw new ValidationException("Start and end dates must not be null");
         if (endDate.isBefore(startDate)) throw new ValidationException("End date cannot be before start date");
-        if (price != null && price.compareTo(BigDecimal.ZERO) < 0) throw new ValidationException("Price cannot be negative");
+        BigDecimal validatedPrice = validatePrice(price);
         this.id = id;
         this.client = client;
         this.type = type;
@@ -90,7 +92,7 @@ public abstract class Membership {
         this.frozenDays = Math.max(0, frozenDays);
         this.plannedFreezeDays = 0;
         this.freezeStartDate = freezeStartDate;
-        this.price = price != null ? price : BigDecimal.ZERO;
+        this.price = validatedPrice;
         this.createdAt = createdAt != null ? createdAt : Instant.now();
     }
 
@@ -107,26 +109,49 @@ public abstract class Membership {
     public abstract Integer getTotalVisits();
     public abstract Integer getRemainingVisits();
 
+    protected static void validateDurationDays(int durationDays) {
+        if (durationDays <= 0 || durationDays > MAX_DURATION_DAYS) {
+            throw new ValidationException("Duration days must be between 1 and " + MAX_DURATION_DAYS);
+        }
+    }
+
+    protected static BigDecimal validatePrice(BigDecimal price) {
+        if (price == null) return BigDecimal.ZERO;
+        if (price.compareTo(BigDecimal.ZERO) < 0) throw new ValidationException("Price cannot be negative");
+        if (price.compareTo(MAX_PRICE) > 0) throw new ValidationException("Price exceeds maximum allowed value");
+        BigDecimal normalized = price.stripTrailingZeros();
+        if (normalized.scale() > 2) throw new ValidationException("Price cannot have more than 2 decimal places");
+        return price;
+    }
+
     public void update(LocalDate newEndDate, BigDecimal newPrice) {
         if (this.status == MembershipStatus.CANCELLED || this.status == MembershipStatus.EXPIRED) {
             throw new ConflictException("Cannot modify cancelled or expired membership");
         }
-        if (newEndDate != null && newEndDate.isBefore(this.startDate)) {
-            throw new ValidationException("End date cannot be before start date");
+        if (newEndDate == null && newPrice == null) {
+            throw new ValidationException("At least endDate or price must be provided");
         }
-        if (newPrice != null && newPrice.compareTo(BigDecimal.ZERO) < 0) {
-            throw new ValidationException("Price cannot be negative");
+        if (newEndDate != null) {
+            if (newEndDate.isBefore(this.startDate)) {
+                throw new ValidationException("End date cannot be before start date");
+            }
+            if (this.status == MembershipStatus.FROZEN && this.freezeStartDate != null && newEndDate.isBefore(this.freezeStartDate)) {
+                throw new ValidationException("End date cannot be before freeze start date");
+            }
+            if (newEndDate.isAfter(this.startDate.plusDays(MAX_DURATION_DAYS + 30L))) {
+                throw new ValidationException("End date exceeds maximum allowed membership duration");
+            }
         }
+        BigDecimal validatedPrice = newPrice != null ? validatePrice(newPrice) : this.price;
         if (newEndDate != null) {
             this.endDate = newEndDate;
         }
-        if (newPrice != null) {
-            this.price = newPrice;
-        }
+        this.price = validatedPrice;
     }
 
     public void cancel() {
         if (this.status == MembershipStatus.CANCELLED) throw new ConflictException("Membership is already cancelled");
+        if (this.status == MembershipStatus.EXPIRED) throw new ConflictException("Cannot cancel an expired membership");
         this.status = MembershipStatus.CANCELLED;
     }
 
@@ -149,13 +174,12 @@ public abstract class Membership {
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
-        if (o == null || getClass() != o.getClass()) return false;
-        Membership that = (Membership) o;
-        return Objects.equals(id, that.id);
+        if (!(o instanceof Membership other)) return false;
+        return id != null && id.equals(other.getId());
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id);
+        return Membership.class.hashCode();
     }
 }

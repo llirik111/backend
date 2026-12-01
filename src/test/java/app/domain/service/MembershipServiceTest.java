@@ -62,6 +62,8 @@ public class MembershipServiceTest {
 
     @Test
     void testCreateMembershipValidation() {
+        assertThrows(ValidationException.class, () ->
+                membershipService.createMembership(null, MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(1000)));
         assertThrows(NotFoundException.class, () ->
                 membershipService.createMembership(999L, MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(1000)));
 
@@ -74,6 +76,8 @@ public class MembershipServiceTest {
                 membershipService.createMembership(testClient.getId(), null, LocalDate.now(), 30, null, BigDecimal.valueOf(1000)));
         assertThrows(ValidationException.class, () ->
                 membershipService.createMembership(testClient.getId(), MembershipType.VISIT_BASED, LocalDate.now(), 30, null, BigDecimal.valueOf(1000)));
+        assertThrows(ValidationException.class, () ->
+                membershipService.createMembership(testClient.getId(), MembershipType.UNLIMITED, LocalDate.now(), 10000, null, BigDecimal.valueOf(1000)));
     }
 
     @Test
@@ -85,29 +89,42 @@ public class MembershipServiceTest {
 
         assertThrows(ValidationException.class, () ->
                 membershipService.updateMembership(m.getId(), null, BigDecimal.valueOf(-100)));
+        assertThrows(ValidationException.class, () ->
+                membershipService.updateMembership(m.getId(), null, null));
     }
 
     @Test
-    void testCancelMembership() {
+    void testCancelAndTransferMembership() {
+        Client other = clientService.createClient("Other User", "+79997654321", "other@test.com", LocalDate.of(1992, 2, 2));
         Membership m = membershipService.createMembership(testClient.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(3000));
         Visit v = visitRepository.save(Visit.start(testClient.getId(), m.getId(), LocalDateTime.now(), "L-101"));
 
         assertThrows(ConflictException.class, () -> membershipService.cancelMembership(m.getId()));
+        assertThrows(ConflictException.class, () -> membershipService.transferMembership(m.getId(), other.getId()));
 
-        v.complete(LocalDateTime.now());
+        v.complete(LocalDateTime.now().plusHours(1));
+        Membership transferred = membershipService.transferMembership(m.getId(), other.getId());
+        assertEquals(other.getId(), transferred.getClientId());
+
         Membership cancelled = membershipService.cancelMembership(m.getId());
         assertEquals(MembershipStatus.CANCELLED, cancelled.getStatus());
+        assertThrows(BusinessRuleException.class, () -> membershipService.transferMembership(m.getId(), testClient.getId()));
     }
 
     @Test
-    void testDeleteAndListMemberships() {
-        Membership m1 = membershipService.createMembership(testClient.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(3000));
-        membershipService.createMembership(testClient.getId(), MembershipType.VISIT_BASED, LocalDate.now(), 30, 5, BigDecimal.valueOf(1500));
+    void testDeletePreservesVisitHistory() {
+        Membership unused = membershipService.createMembership(testClient.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(3000));
+        Membership used = membershipService.createMembership(testClient.getId(), MembershipType.VISIT_BASED, LocalDate.now(), 30, 5, BigDecimal.valueOf(1500));
+        Visit v = visitRepository.save(Visit.start(testClient.getId(), used.getId(), LocalDateTime.now(), "L-101"));
+        v.complete(LocalDateTime.now().plusHours(1));
 
         List<Membership> unlOnly = membershipService.listMemberships(null, MembershipType.UNLIMITED, null);
         assertEquals(1, unlOnly.size());
 
-        membershipService.deleteMembership(m1.getId());
-        assertThrows(NotFoundException.class, () -> membershipService.getMembership(m1.getId()));
+        assertThrows(ConflictException.class, () -> membershipService.deleteMembership(used.getId()));
+        assertNotNull(visitRepository.findById(v.getId()).orElse(null));
+
+        membershipService.deleteMembership(unused.getId());
+        assertThrows(NotFoundException.class, () -> membershipService.getMembership(unused.getId()));
     }
 }

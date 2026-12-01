@@ -37,12 +37,18 @@ public class DaytimeMembership extends UnlimitedMembership {
     }
 
     public static DaytimeMembership create(Client client, LocalDate startDate, int durationDays, BigDecimal price) {
-        UnlimitedMembership u = UnlimitedMembership.create(client, startDate, durationDays, price);
-        return new DaytimeMembership(null, client, MembershipStatus.ACTIVE, u.getStartDate(), u.getEndDate(), 0, null, price, Instant.now());
+        validateDurationDays(durationDays);
+        LocalDate start = startDate != null ? startDate : LocalDate.now();
+        return new DaytimeMembership(null, client, MembershipStatus.ACTIVE, start, start.plusDays(durationDays), 0, null, price, Instant.now());
     }
 
     public static DaytimeMembership create(Long clientId, LocalDate startDate, int durationDays, BigDecimal price) {
         return create(new Client(clientId), startDate, durationDays, price);
+    }
+
+    @Override
+    public MembershipType getType() {
+        return MembershipType.DAYTIME;
     }
 
     @Override

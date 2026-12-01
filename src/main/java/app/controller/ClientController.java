@@ -7,6 +7,7 @@ import app.domain.service.ClientService;
 import app.http.dto.ClientRequest;
 import app.http.dto.ClientResponse;
 import app.http.dto.ClientWithMembershipsResponse;
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -38,9 +39,7 @@ public class ClientController {
 
     @GetMapping("/with-memberships")
     public List<ClientWithMembershipsResponse> listWithMemberships() {
-        return clientService.listClientsWithMemberships().stream()
-                .map(ClientWithMembershipsResponse::fromDomain)
-                .toList();
+        return clientService.listClientsWithMemberships();
     }
 
     @PostMapping("/seed")
@@ -52,7 +51,7 @@ public class ClientController {
     }
 
     @PostMapping
-    public ResponseEntity<ClientResponse> create(@RequestBody(required = false) ClientRequest req) {
+    public ResponseEntity<ClientResponse> create(@Valid @RequestBody(required = false) ClientRequest req) {
         if (req == null) throw new ValidationException("Request body must not be null");
         Client client = clientService.createClient(req.fullName(), req.phone(), req.email(), req.birthDate(), req.preferredLocker());
         return ResponseEntity.created(URI.create("/api/clients/" + client.getId())).body(ClientResponse.fromDomain(client));
@@ -64,7 +63,7 @@ public class ClientController {
     }
 
     @PutMapping("/{id}")
-    public ClientResponse update(@PathVariable Long id, @RequestBody(required = false) ClientRequest req) {
+    public ClientResponse update(@PathVariable Long id, @Valid @RequestBody(required = false) ClientRequest req) {
         if (req == null) throw new ValidationException("Request body must not be null");
         return ClientResponse.fromDomain(clientService.updateClient(id, req.fullName(), req.phone(), req.email(), req.birthDate(), req.preferredLocker()));
     }

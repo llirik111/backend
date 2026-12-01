@@ -45,7 +45,7 @@ public class VisitBasedMembership extends Membership {
     }
 
     public static VisitBasedMembership create(Client client, LocalDate startDate, int durationDays, int totalVisits, BigDecimal price) {
-        if (durationDays <= 0) throw new ValidationException("Duration days must be positive");
+        validateDurationDays(durationDays);
         if (totalVisits <= 0) throw new ValidationException("Total visits must be greater than zero");
         LocalDate start = startDate != null ? startDate : LocalDate.now();
         return new VisitBasedMembership(null, client, MembershipStatus.ACTIVE, start, start.plusDays(durationDays), 0, null, price, Instant.now(), totalVisits, totalVisits);
@@ -56,8 +56,14 @@ public class VisitBasedMembership extends Membership {
     }
 
     @Override
+    public MembershipType getType() {
+        return MembershipType.VISIT_BASED;
+    }
+
+    @Override
     public void validateCheckIn(LocalDateTime visitTime) {
         if (status == MembershipStatus.CANCELLED) throw new BusinessRuleException("Membership is cancelled");
+        if (status == MembershipStatus.FROZEN) throw new BusinessRuleException("Membership is frozen and cannot be used for check-in");
         if (status == MembershipStatus.EXPIRED || (remainingVisits != null && remainingVisits <= 0)) {
             throw new BusinessRuleException("No visits remaining on this membership");
         }

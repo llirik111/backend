@@ -12,6 +12,7 @@ import app.http.dto.FreezeRequest;
 import app.http.dto.MembershipRequest;
 import app.http.dto.MembershipResponse;
 import app.http.dto.VisitResponse;
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -45,7 +46,7 @@ public class MembershipController {
     }
 
     @PostMapping
-    public ResponseEntity<MembershipResponse> create(@RequestBody(required = false) MembershipRequest req) {
+    public ResponseEntity<MembershipResponse> create(@Valid @RequestBody(required = false) MembershipRequest req) {
         if (req == null) throw new ValidationException("Request body must not be null");
         int duration = req.durationDays() != null ? req.durationDays() : 30;
         Membership m = membershipService.createMembership(req.clientId(), req.type(), req.startDate(), duration, req.totalVisits(), req.price());
@@ -58,7 +59,7 @@ public class MembershipController {
     }
 
     @PutMapping("/{id}")
-    public MembershipResponse update(@PathVariable Long id, @RequestBody(required = false) MembershipRequest req) {
+    public MembershipResponse update(@PathVariable Long id, @Valid @RequestBody(required = false) MembershipRequest req) {
         if (req == null) throw new ValidationException("Request body must not be null");
         return MembershipResponse.fromDomain(membershipService.updateMembership(id, req.endDate(), req.price()));
     }

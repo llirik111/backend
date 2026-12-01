@@ -9,7 +9,7 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - gym-data:/var/lib/postgresql/data
+      - gym-data:/var/lib/postgresql
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]

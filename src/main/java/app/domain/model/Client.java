@@ -1,7 +1,6 @@
 package app.domain.model;
 
 import app.domain.exception.ValidationException;
-import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -17,7 +16,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
+import java.util.Locale;
 
 @Entity
 @Table(name = "clients")
@@ -52,7 +51,7 @@ public class Client {
     @Column(name = "preferred_locker")
     private String preferredLocker;
 
-    @OneToMany(mappedBy = "client", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OneToMany(mappedBy = "client")
     @OrderBy("id")
     private List<Membership> memberships = new ArrayList<>();
 
@@ -72,7 +71,7 @@ public class Client {
         this.status = status != null ? status : ClientStatus.ACTIVE;
         this.createdAt = createdAt != null ? createdAt : Instant.now();
         this.updatedAt = updatedAt != null ? updatedAt : this.createdAt;
-        this.preferredLocker = preferredLocker;
+        this.preferredLocker = LockerUtils.normalizeOptional(preferredLocker);
     }
 
     public static Client create(String fullName, String phone, String email, LocalDate birthDate) {
@@ -93,11 +92,12 @@ public class Client {
         String validPhone = validatePhone(phone);
         String validEmail = validateEmail(email);
         LocalDate validBirthDate = validateBirthDate(birthDate);
+        String validLocker = LockerUtils.normalizeOptional(preferredLocker);
         this.fullName = validFullName;
         this.phone = validPhone;
         this.email = validEmail;
         this.birthDate = validBirthDate;
-        this.preferredLocker = preferredLocker;
+        this.preferredLocker = validLocker;
         this.updatedAt = Instant.now();
     }
 
@@ -111,22 +111,30 @@ public class Client {
         this.updatedAt = Instant.now();
     }
 
-    private static String validateFullName(String fullName) {
+    public static String validateFullName(String fullName) {
         if (fullName == null || fullName.trim().isEmpty()) throw new ValidationException("Full name must not be blank");
-        return fullName.trim();
+        String trimmed = fullName.trim();
+        if (trimmed.length() > 255) throw new ValidationException("Full name must not exceed 255 characters");
+        return trimmed;
     }
 
-    private static String validatePhone(String phone) {
+    public static String validatePhone(String phone) {
         if (phone == null || phone.trim().isEmpty()) throw new ValidationException("Phone number must not be blank");
-        return phone.trim();
+        String trimmed = phone.trim();
+        if (trimmed.length() > 50) throw new ValidationException("Phone number must not exceed 50 characters");
+        return trimmed;
     }
 
-    private static String validateEmail(String email) {
-        if (email == null || !email.matches("^[\\w.+-]+@[\\w.-]+\\.[a-zA-Z]{2,}$")) throw new ValidationException("Email is invalid");
-        return email.trim();
+    public static String validateEmail(String email) {
+        if (email == null) throw new ValidationException("Email is invalid");
+        String trimmed = email.trim();
+        if (trimmed.length() > 255 || !trimmed.matches("^[\\w.+-]+@[\\w.-]+\\.[a-zA-Z]{2,}$")) {
+            throw new ValidationException("Email is invalid");
+        }
+        return trimmed.toLowerCase(Locale.ROOT);
     }
 
-    private static LocalDate validateBirthDate(LocalDate birthDate) {
+    public static LocalDate validateBirthDate(LocalDate birthDate) {
         if (birthDate == null) throw new ValidationException("Birth date must not be null");
         if (birthDate.isAfter(LocalDate.now())) throw new ValidationException("Birth date cannot be in the future");
         return birthDate;
@@ -142,20 +150,19 @@ public class Client {
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
     public String getPreferredLocker() { return preferredLocker; }
-    public void setPreferredLocker(String preferredLocker) { this.preferredLocker = preferredLocker; }
+    public void setPreferredLocker(String preferredLocker) { this.preferredLocker = LockerUtils.normalizeOptional(preferredLocker); }
     public List<Membership> getMemberships() { return memberships; }
     public void setMemberships(List<Membership> memberships) { this.memberships = memberships; }
 
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
-        if (o == null || getClass() != o.getClass()) return false;
-        Client client = (Client) o;
-        return Objects.equals(id, client.id);
+        if (!(o instanceof Client other)) return false;
+        return id != null && id.equals(other.getId());
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id);
+        return Client.class.hashCode();
     }
 }
