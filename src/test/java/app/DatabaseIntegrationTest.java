@@ -17,7 +17,6 @@ import app.domain.repository.VisitRepository;
 import app.domain.service.ClientService;
 import app.domain.service.GymOperationService;
 import app.domain.service.MembershipService;
-import app.http.dto.ClientWithMembershipsResponse;
 import jakarta.persistence.EntityManagerFactory;
 import org.flywaydb.core.Flyway;
 import org.hibernate.SessionFactory;
@@ -196,11 +195,11 @@ public class DatabaseIntegrationTest {
         clientService.seed(40, 2);
         statistics.clear();
 
-        List<ClientWithMembershipsResponse> list = clientService.listClientsWithMemberships();
+        List<Client> list = clientService.listClientsWithMemberships();
         long preparedStatements = statistics.getPrepareStatementCount();
 
         assertEquals(40, list.size());
-        int totalMemberships = list.stream().mapToInt(c -> c.memberships().size()).sum();
+        int totalMemberships = list.stream().mapToInt(c -> c.getMemberships().size()).sum();
         assertEquals(80, totalMemberships);
         assertEquals(1L, preparedStatements);
     }

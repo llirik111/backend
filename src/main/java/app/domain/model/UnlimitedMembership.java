@@ -68,6 +68,7 @@ public class UnlimitedMembership extends Membership {
 
     @Override
     public void freeze(int days, LocalDate requestDate) {
+        if (isExpiredOn(LocalDate.now())) throw new ConflictException("Cannot freeze an expired membership");
         if (status != MembershipStatus.ACTIVE) throw new ConflictException("Only active membership can be frozen");
         if (days <= 0 || days > 30) throw new ValidationException("Freeze duration must be between 1 and 30 days");
         if (frozenDays + days > 30) throw new BusinessRuleException("Exceeded maximum allowed freeze limit (30 days total)");
@@ -81,6 +82,7 @@ public class UnlimitedMembership extends Membership {
 
     @Override
     public void unfreeze(LocalDate requestDate) {
+        if (isExpiredOn(LocalDate.now())) throw new ConflictException("Cannot unfreeze an expired membership");
         if (status != MembershipStatus.FROZEN) throw new ConflictException("Membership is not currently frozen");
         if (requestDate.isBefore(freezeStartDate)) {
             throw new ValidationException("Unfreeze date cannot be before freeze start date");

@@ -7,6 +7,7 @@ import app.domain.repository.MembershipRepository;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -56,11 +57,12 @@ public class InMemoryMembershipRepository {
     }
 
     public List<Membership> findByFilter(Long clientId, MembershipType type, MembershipStatus status) {
+        LocalDate today = LocalDate.now();
         return memberships.values().stream()
                 .filter(m -> {
                     if (clientId != null && !clientId.equals(m.getClientId())) return false;
                     if (type != null && m.getType() != type) return false;
-                    if (status != null && m.getStatus() != status) return false;
+                    if (status != null && m.getEffectiveStatus(today) != status) return false;
                     return true;
                 })
                 .sorted((a, b) -> a.getId().compareTo(b.getId()))

@@ -19,7 +19,7 @@ public interface MembershipRepository extends JpaRepository<Membership, Long>, M
     Optional<Membership> findWithClientById(@Param("id") Long id);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT m FROM Membership m WHERE m.id = :id")
+    @Query("SELECT m FROM Membership m JOIN FETCH m.client WHERE m.id = :id")
     Optional<Membership> findByIdForUpdate(@Param("id") Long id);
 
     @Query("SELECT m FROM Membership m JOIN FETCH m.client WHERE m.client.id = :clientId ORDER BY m.id")

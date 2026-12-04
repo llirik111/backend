@@ -113,7 +113,7 @@ public class MembershipService {
         if (!sourceClientId.equals(membership.getClientId())) {
             throw new ConflictException("Membership ownership changed concurrently, please retry");
         }
-        if (membership.getStatus() == MembershipStatus.CANCELLED || membership.getStatus() == MembershipStatus.EXPIRED) {
+        if (membership.getStatus() == MembershipStatus.CANCELLED || membership.isExpiredOn(LocalDate.now())) {
             throw new BusinessRuleException("Cannot transfer cancelled or expired membership");
         }
         if (visitRepository.existsActiveByMembershipId(membershipId)) {

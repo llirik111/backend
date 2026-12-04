@@ -15,7 +15,7 @@ public record MembershipResponse(
 ) {
     public static MembershipResponse fromDomain(Membership m) {
         return new MembershipResponse(
-                m.getId(), m.getClientId(), m.getType(), m.getStatus(),
+                m.getId(), m.getClientId(), m.getType(), m.getEffectiveStatus(LocalDate.now()),
                 m.getStartDate(), m.getEndDate(), m.getTotalVisits(), m.getRemainingVisits(),
                 m.getFrozenDays(), m.getFreezeStartDate(), m.getPrice(), m.getCreatedAt()
         );

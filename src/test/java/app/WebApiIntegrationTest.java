@@ -166,4 +166,50 @@ public class WebApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(7));
     }
+
+    @Test
+    void testExpiredMembershipHandlingAndFiltering() throws Exception {
+        mockMvc.perform(post("/api/clients")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Owner One\",\"phone\":\"+79991000001\",\"email\":\"o1@test.com\",\"birthDate\":\"1990-01-01\"}"))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/clients")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Owner Two\",\"phone\":\"+79991000002\",\"email\":\"o2@test.com\",\"birthDate\":\"1991-01-01\"}"))
+                .andExpect(status().isCreated());
+
+        Long c1 = clientRepository.findByEmailIgnoreCase("o1@test.com").orElseThrow().getId();
+        Long c2 = clientRepository.findByEmailIgnoreCase("o2@test.com").orElseThrow().getId();
+
+        mockMvc.perform(post("/api/memberships")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"clientId\":" + c1 + ",\"type\":\"UNLIMITED\",\"startDate\":\"2020-01-01\",\"durationDays\":30,\"price\":3000}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("EXPIRED"));
+
+        Long mId = membershipRepository.findByClientId(c1).get(0).getId();
+
+        mockMvc.perform(get("/api/memberships").param("status", "EXPIRED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].status").value("EXPIRED"));
+
+        mockMvc.perform(get("/api/memberships").param("status", "ACTIVE"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+
+        mockMvc.perform(post("/api/memberships/" + mId + "/transfer")
+                        .param("targetClientId", String.valueOf(c2)))
+                .andExpect(status().isUnprocessableEntity());
+
+        mockMvc.perform(put("/api/memberships/" + mId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"endDate\":\"" + LocalDate.now().plusDays(30) + "\",\"price\":3500}"))
+                .andExpect(status().isConflict());
+
+        mockMvc.perform(post("/api/memberships/" + mId + "/freeze")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"days\":5,\"requestDate\":\"2020-01-10\"}"))
+                .andExpect(status().isConflict());
+    }
 }

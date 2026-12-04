@@ -82,15 +82,25 @@ public class MembershipServiceTest {
 
     @Test
     void testUpdateMembership() {
-        Membership m = membershipService.createMembership(testClient.getId(), MembershipType.UNLIMITED, LocalDate.of(2026, 1, 1), 30, null, BigDecimal.valueOf(3000));
-        Membership updated = membershipService.updateMembership(m.getId(), LocalDate.of(2026, 3, 1), BigDecimal.valueOf(4000));
-        assertEquals(LocalDate.of(2026, 3, 1), updated.getEndDate());
+        LocalDate start = LocalDate.now();
+        LocalDate extendedEnd = start.plusMonths(2);
+        Membership m = membershipService.createMembership(testClient.getId(), MembershipType.UNLIMITED, start, 30, null, BigDecimal.valueOf(3000));
+        Membership updated = membershipService.updateMembership(m.getId(), extendedEnd, BigDecimal.valueOf(4000));
+        assertEquals(extendedEnd, updated.getEndDate());
         assertEquals(BigDecimal.valueOf(4000), updated.getPrice());
 
         assertThrows(ValidationException.class, () ->
                 membershipService.updateMembership(m.getId(), null, BigDecimal.valueOf(-100)));
         assertThrows(ValidationException.class, () ->
                 membershipService.updateMembership(m.getId(), null, null));
+        assertThrows(ValidationException.class, () ->
+                membershipService.updateMembership(m.getId(), start.minusDays(1), null));
+
+        Membership expiredByDate = membershipService.createMembership(testClient.getId(), MembershipType.UNLIMITED, LocalDate.of(2020, 1, 1), 30, null, BigDecimal.valueOf(3000));
+        assertThrows(ConflictException.class, () ->
+                membershipService.updateMembership(expiredByDate.getId(), extendedEnd, BigDecimal.valueOf(3500)));
+        assertEquals(1, membershipService.listMemberships(testClient.getId(), null, MembershipStatus.EXPIRED).size());
+        assertEquals(1, membershipService.listMemberships(testClient.getId(), null, MembershipStatus.ACTIVE).size());
     }
 
     @Test
@@ -109,6 +119,9 @@ public class MembershipServiceTest {
         Membership cancelled = membershipService.cancelMembership(m.getId());
         assertEquals(MembershipStatus.CANCELLED, cancelled.getStatus());
         assertThrows(BusinessRuleException.class, () -> membershipService.transferMembership(m.getId(), testClient.getId()));
+
+        Membership expiredByDate = membershipService.createMembership(testClient.getId(), MembershipType.UNLIMITED, LocalDate.of(2020, 1, 1), 30, null, BigDecimal.valueOf(3000));
+        assertThrows(BusinessRuleException.class, () -> membershipService.transferMembership(expiredByDate.getId(), other.getId()));
     }
 
     @Test

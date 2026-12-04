@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.net.URI;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 @RestController
@@ -48,8 +49,21 @@ public class MembershipController {
     @PostMapping
     public ResponseEntity<MembershipResponse> create(@Valid @RequestBody(required = false) MembershipRequest req) {
         if (req == null) throw new ValidationException("Request body must not be null");
-        int duration = req.durationDays() != null ? req.durationDays() : 30;
-        Membership m = membershipService.createMembership(req.clientId(), req.type(), req.startDate(), duration, req.totalVisits(), req.price());
+        LocalDate start = req.startDate() != null ? req.startDate() : LocalDate.now();
+        int duration;
+        if (req.endDate() != null) {
+            long days = ChronoUnit.DAYS.between(start, req.endDate());
+            if (days <= 0 || days > Membership.MAX_DURATION_DAYS) {
+                throw new ValidationException("Duration days must be between 1 and " + Membership.MAX_DURATION_DAYS);
+            }
+            if (req.durationDays() != null && req.durationDays() != (int) days) {
+                throw new ValidationException("durationDays does not match startDate and endDate");
+            }
+            duration = (int) days;
+        } else {
+            duration = req.durationDays() != null ? req.durationDays() : 30;
+        }
+        Membership m = membershipService.createMembership(req.clientId(), req.type(), start, duration, req.totalVisits(), req.price());
         return ResponseEntity.created(URI.create("/api/memberships/" + m.getId())).body(MembershipResponse.fromDomain(m));
     }
 

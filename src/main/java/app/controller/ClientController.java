@@ -39,7 +39,9 @@ public class ClientController {
 
     @GetMapping("/with-memberships")
     public List<ClientWithMembershipsResponse> listWithMemberships() {
-        return clientService.listClientsWithMemberships();
+        return clientService.listClientsWithMemberships().stream()
+                .map(ClientWithMembershipsResponse::fromDomain)
+                .toList();
     }
 
     @PostMapping("/seed")

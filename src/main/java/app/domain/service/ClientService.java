@@ -11,7 +11,6 @@ import app.domain.model.VisitBasedMembership;
 import app.domain.repository.ClientRepository;
 import app.domain.repository.MembershipRepository;
 import app.domain.repository.VisitRepository;
-import app.http.dto.ClientWithMembershipsResponse;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -110,10 +109,8 @@ public class ClientService {
     }
 
     @Transactional(readOnly = true)
-    public List<ClientWithMembershipsResponse> listClientsWithMemberships() {
-        return clientRepository.findAllWithMemberships().stream()
-                .map(ClientWithMembershipsResponse::fromDomain)
-                .toList();
+    public List<Client> listClientsWithMemberships() {
+        return clientRepository.findAllWithMemberships();
     }
 
     @Transactional

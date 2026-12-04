@@ -14,6 +14,7 @@ import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -42,7 +43,22 @@ public class MembershipRepositoryImpl implements MembershipRepositoryCustom {
             predicates.add(cb.equal(root.type(), targetClass));
         }
         if (status != null) {
-            predicates.add(cb.equal(root.get("status"), status));
+            LocalDate today = LocalDate.now();
+            Predicate statusPredicate = switch (status) {
+                case EXPIRED -> cb.or(
+                        cb.equal(root.get("status"), MembershipStatus.EXPIRED),
+                        cb.and(
+                                cb.notEqual(root.get("status"), MembershipStatus.CANCELLED),
+                                cb.lessThan(root.get("endDate"), today)
+                        )
+                );
+                case ACTIVE, FROZEN -> cb.and(
+                        cb.equal(root.get("status"), status),
+                        cb.greaterThanOrEqualTo(root.get("endDate"), today)
+                );
+                case CANCELLED -> cb.equal(root.get("status"), MembershipStatus.CANCELLED);
+            };
+            predicates.add(statusPredicate);
         }
 
         if (!predicates.isEmpty()) {

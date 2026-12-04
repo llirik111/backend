@@ -125,7 +125,8 @@ public abstract class Membership {
     }
 
     public void update(LocalDate newEndDate, BigDecimal newPrice) {
-        if (this.status == MembershipStatus.CANCELLED || this.status == MembershipStatus.EXPIRED) {
+        LocalDate today = LocalDate.now();
+        if (this.status == MembershipStatus.CANCELLED || isExpiredOn(today)) {
             throw new ConflictException("Cannot modify cancelled or expired membership");
         }
         if (newEndDate == null && newPrice == null) {
@@ -134,6 +135,9 @@ public abstract class Membership {
         if (newEndDate != null) {
             if (newEndDate.isBefore(this.startDate)) {
                 throw new ValidationException("End date cannot be before start date");
+            }
+            if (newEndDate.isBefore(today)) {
+                throw new ValidationException("End date cannot be in the past");
             }
             if (this.status == MembershipStatus.FROZEN && this.freezeStartDate != null && newEndDate.isBefore(this.freezeStartDate)) {
                 throw new ValidationException("End date cannot be before freeze start date");
@@ -149,9 +153,18 @@ public abstract class Membership {
         this.price = validatedPrice;
     }
 
+    public boolean isExpiredOn(LocalDate date) {
+        return this.status == MembershipStatus.EXPIRED
+                || (this.status != MembershipStatus.CANCELLED && this.endDate.isBefore(date));
+    }
+
+    public MembershipStatus getEffectiveStatus(LocalDate date) {
+        return isExpiredOn(date) ? MembershipStatus.EXPIRED : this.status;
+    }
+
     public void cancel() {
         if (this.status == MembershipStatus.CANCELLED) throw new ConflictException("Membership is already cancelled");
-        if (this.status == MembershipStatus.EXPIRED) throw new ConflictException("Cannot cancel an expired membership");
+        if (isExpiredOn(LocalDate.now())) throw new ConflictException("Cannot cancel an expired membership");
         this.status = MembershipStatus.CANCELLED;
     }
 
