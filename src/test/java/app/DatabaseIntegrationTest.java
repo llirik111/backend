@@ -1,0 +1,340 @@
+package app;
+
+import app.domain.exception.BusinessRuleException;
+import app.domain.exception.ConflictException;
+import app.domain.exception.ValidationException;
+import app.domain.model.Client;
+import app.domain.model.ClientStatus;
+import app.domain.model.Membership;
+import app.domain.model.MembershipStatus;
+import app.domain.model.MembershipType;
+import app.domain.model.UnlimitedMembership;
+import app.domain.model.Visit;
+import app.domain.model.VisitStatus;
+import app.domain.repository.ClientRepository;
+import app.domain.repository.MembershipRepository;
+import app.domain.repository.VisitRepository;
+import app.domain.service.ClientService;
+import app.domain.service.GymOperationService;
+import app.domain.service.MembershipService;
+import jakarta.persistence.EntityManagerFactory;
+import org.flywaydb.core.Flyway;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+
+import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.reset;
+
+@SpringBootTest
+public class DatabaseIntegrationTest {
+
+    @Autowired
+    private ClientRepository clientRepository;
+    @Autowired
+    private MembershipRepository membershipRepository;
+    @MockitoSpyBean
+    private VisitRepository visitRepository;
+    @Autowired
+    private ClientService clientService;
+    @Autowired
+    private MembershipService membershipService;
+    @Autowired
+    private GymOperationService gymOperationService;
+    @Autowired
+    private EntityManagerFactory entityManagerFactory;
+
+    private Statistics statistics;
+
+    @BeforeEach
+    void setUp() {
+        reset(visitRepository);
+        visitRepository.deleteAllInBatch();
+        membershipRepository.deleteAllInBatch();
+        clientRepository.deleteAllInBatch();
+        SessionFactory sessionFactory = entityManagerFactory.unwrap(SessionFactory.class);
+        statistics = sessionFactory.getStatistics();
+        statistics.setStatisticsEnabled(true);
+        statistics.clear();
+    }
+
+    @Test
+    void testSaveClientAndRelatedMemberships() {
+        Client client = clientRepository.saveAndFlush(Client.create("Sergey Petrov", "+79998887766", "sergey@test.com", LocalDate.of(1985, 5, 20), "L-105"));
+        Membership membership = membershipRepository.saveAndFlush(UnlimitedMembership.create(client, LocalDate.now(), 30, BigDecimal.valueOf(3500)));
+        assertNotNull(membership.getId());
+        assertEquals(client.getId(), membership.getClientId());
+        assertEquals(1, membershipRepository.findByClientId(client.getId()).size());
+    }
+
+    @Test
+    void testCannotReferenceNonExistentClient() {
+        Membership membership = UnlimitedMembership.create(new Client(999999L), LocalDate.now(), 30, BigDecimal.valueOf(1000));
+        assertThrows(DataIntegrityViolationException.class, () -> membershipRepository.saveAndFlush(membership));
+    }
+
+    @Test
+    void testCannotDeleteClientWithFrozenMembership() {
+        Client client = clientService.createClient("Frozen Owner", "+79991110001", "frozen@test.com", LocalDate.of(1992, 3, 15));
+        Membership m = membershipService.createMembership(client.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(2000));
+        gymOperationService.freezeMembership(m.getId(), 7, LocalDate.now());
+
+        assertThrows(ConflictException.class, () -> clientService.deleteClient(client.getId()));
+        assertTrue(clientRepository.existsById(client.getId()));
+        assertTrue(membershipRepository.existsById(m.getId()));
+    }
+
+    @Test
+    void testDeleteMembershipPreservesVisitHistory() {
+        Client client = clientService.createClient("Visitor", "+79991110002", "visitor@test.com", LocalDate.of(1994, 7, 22));
+        Membership m = membershipService.createMembership(client.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(2000));
+        Visit v = gymOperationService.checkIn(m.getId(), LocalDateTime.now().minusHours(1), "L-101");
+        gymOperationService.checkOut(v.getId(), LocalDateTime.now());
+
+        assertThrows(ConflictException.class, () -> membershipService.deleteMembership(m.getId()));
+        assertThrows(ConflictException.class, () -> clientService.deleteClient(client.getId()));
+        assertTrue(membershipRepository.existsById(m.getId()));
+        assertEquals(1, visitRepository.findByClientId(client.getId()).size());
+    }
+
+    @Test
+    void testSequentialAndInvalidLockerCannotBeOccupiedTwice() {
+        Client c1 = clientService.createClient("First", "+79992220001", "first@test.com", LocalDate.of(1991, 1, 10));
+        Client c2 = clientService.createClient("Second", "+79992220002", "second@test.com", LocalDate.of(1993, 2, 20));
+        Membership m1 = membershipService.createMembership(c1.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(2000));
+        Membership m2 = membershipService.createMembership(c2.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(2000));
+
+        Visit v1 = gymOperationService.checkIn(m1.getId(), LocalDateTime.now(), "L-101");
+        assertEquals("L-101", v1.getLockerNumber());
+
+        assertThrows(ConflictException.class, () -> gymOperationService.checkIn(m2.getId(), LocalDateTime.now(), "L-101"));
+        assertThrows(ValidationException.class, () -> gymOperationService.checkIn(m2.getId(), LocalDateTime.now(), "L-0101"));
+        assertThrows(ValidationException.class, () -> gymOperationService.checkIn(m2.getId(), LocalDateTime.now(), "L-+101"));
+
+        Visit duplicateRaw = Visit.start(c2, m2, LocalDateTime.now(), "L-101");
+        assertThrows(DataIntegrityViolationException.class, () -> visitRepository.saveAndFlush(duplicateRaw));
+    }
+
+    @Test
+    void testMultiEntityCheckInSuccessAndAtomicRollbackOnLockerConflict() {
+        Client lockerHolder = clientService.createClient("Holder", "+79993330001", "holder@test.com", LocalDate.of(1995, 8, 12));
+        Membership holderMembership = membershipService.createMembership(lockerHolder.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(2000));
+        gymOperationService.checkIn(holderMembership.getId(), LocalDateTime.now(), "L-110");
+
+        Client gymGoer = clientService.createClient("Gym Goer", "+79993330002", "goer@test.com", LocalDate.of(1995, 8, 12), "L-110");
+        Membership vbMembership = membershipService.createMembership(gymGoer.getId(), MembershipType.VISIT_BASED, LocalDate.now(), 30, 1, BigDecimal.valueOf(1500));
+
+        assertThrows(ConflictException.class, () -> gymOperationService.checkIn(vbMembership.getId(), LocalDateTime.now(), null));
+        Membership afterRollback = membershipRepository.findById(vbMembership.getId()).orElseThrow();
+        assertEquals(1, afterRollback.getRemainingVisits());
+        assertEquals(MembershipStatus.ACTIVE, afterRollback.getStatus());
+        assertTrue(visitRepository.findByClientId(gymGoer.getId()).isEmpty());
+
+        Visit visit = gymOperationService.checkIn(vbMembership.getId(), LocalDateTime.now(), "L-111");
+        assertEquals("L-111", visit.getLockerNumber());
+        assertEquals("L-111", visit.getActiveLocker());
+        Membership updated = membershipRepository.findById(vbMembership.getId()).orElseThrow();
+        assertEquals(0, updated.getRemainingVisits());
+        assertEquals(MembershipStatus.EXPIRED, updated.getStatus());
+
+        Visit completed = gymOperationService.checkOut(visit.getId(), LocalDateTime.now().plusHours(1));
+        assertEquals(VisitStatus.COMPLETED, completed.getStatus());
+        assertNull(completed.getActiveLocker());
+        assertNull(completed.getActiveClientId());
+    }
+
+    @Test
+    void testMultiEntityCheckInRollbackOnDatabaseWriteFailure() {
+        Client client = clientService.createClient("Rollback User", "+79994440001", "rollback@test.com", LocalDate.of(1993, 4, 10), "L-115");
+        Membership membership = membershipService.createMembership(client.getId(), MembershipType.VISIT_BASED, LocalDate.now(), 30, 1, BigDecimal.valueOf(1800));
+
+        doThrow(new DataIntegrityViolationException("Simulated DB write failure"))
+                .when(visitRepository).saveAndFlush(any(Visit.class));
+        try {
+            assertThrows(DataIntegrityViolationException.class,
+                    () -> gymOperationService.checkIn(membership.getId(), LocalDateTime.now(), null));
+        } finally {
+            reset(visitRepository);
+        }
+
+        Membership persisted = membershipRepository.findById(membership.getId()).orElseThrow();
+        assertEquals(1, persisted.getRemainingVisits());
+        assertEquals(MembershipStatus.ACTIVE, persisted.getStatus());
+        assertTrue(visitRepository.findByClientId(client.getId()).isEmpty());
+    }
+
+    @Test
+    void testAvoidNPlusOneOnBulkFetchWithSqlCount() {
+        clientService.seed(40, 2);
+        statistics.clear();
+
+        List<Client> list = clientService.listClientsWithMemberships();
+        long preparedStatements = statistics.getPrepareStatementCount();
+
+        assertEquals(40, list.size());
+        int totalMemberships = list.stream().mapToInt(c -> c.getMemberships().size()).sum();
+        assertEquals(80, totalMemberships);
+        assertEquals(1L, preparedStatements);
+    }
+
+    @Test
+    void testLockerAutoAllocationAvoidsPerLockerQueries() {
+        for (int i = 1; i <= 30; i++) {
+            Client c = clientService.createClient("Auto " + i, "+79995550" + String.format("%03d", i), "auto" + i + "@test.com", LocalDate.of(1990, 1, 1));
+            Membership m = membershipService.createMembership(c.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(2000));
+            gymOperationService.checkIn(m.getId(), LocalDateTime.now(), null);
+        }
+        Client extra = clientService.createClient("Extra", "+79995559999", "extra@test.com", LocalDate.of(1990, 1, 1));
+        Membership extraM = membershipService.createMembership(extra.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(2000));
+
+        statistics.clear();
+        Visit assigned = gymOperationService.checkIn(extraM.getId(), LocalDateTime.now(), null);
+        long queryCount = statistics.getPrepareStatementCount();
+
+        assertEquals("L-131", assigned.getLockerNumber());
+        assertTrue(queryCount <= 8L, "Expected constant SQL query count for locker allocation, got: " + queryCount);
+    }
+
+    @Test
+    void testFilterQueriesRespectNullsAndTypes() {
+        Client activeClient = clientService.createClient("Ivan Petrov", "+79996660001", "ivan_petrov@test.com", LocalDate.of(1990, 1, 1));
+        Client blockedClient = clientService.createClient("Anna Petrova", "+79996660002", "anna-petrova@test.com", LocalDate.of(1992, 2, 2));
+        clientService.blockClient(blockedClient.getId());
+
+        membershipService.createMembership(activeClient.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(3000));
+        membershipService.createMembership(activeClient.getId(), MembershipType.DAYTIME, LocalDate.now(), 30, null, BigDecimal.valueOf(2000));
+
+        List<Client> blockedFiltered = clientRepository.findByFilter("petrov", ClientStatus.BLOCKED);
+        assertEquals(1, blockedFiltered.size());
+        assertEquals(blockedClient.getId(), blockedFiltered.get(0).getId());
+
+        List<Client> underscoreEscaped = clientRepository.findByFilter("_", null);
+        assertEquals(1, underscoreEscaped.size());
+        assertEquals(activeClient.getId(), underscoreEscaped.get(0).getId());
+
+        List<Membership> unlimitedOnly = membershipRepository.findByFilter(null, MembershipType.UNLIMITED, null);
+        assertEquals(1, unlimitedOnly.size());
+        assertEquals(MembershipType.UNLIMITED, unlimitedOnly.get(0).getType());
+
+        List<Membership> allMemberships = membershipRepository.findByFilter(null, null, null);
+        assertEquals(2, allMemberships.size());
+    }
+
+    @Test
+    void testFlywayMigrationPreservesExistingData() throws Exception {
+        String url = "jdbc:h2:mem:migration_verify;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1";
+        Flyway v1Flyway = Flyway.configure()
+                .dataSource(url, "sa", "")
+                .locations("classpath:db/migration")
+                .target("1")
+                .load();
+        v1Flyway.migrate();
+
+        try (Connection conn = DriverManager.getConnection(url, "sa", "");
+             Statement st = conn.createStatement()) {
+            st.execute("INSERT INTO clients (full_name, phone, email, birth_date) VALUES ('Legacy Client', '+79990001234', 'legacy@test.com', '1988-05-10')");
+            st.execute("INSERT INTO memberships (client_id, type, start_date, end_date, price) VALUES (1, 'UNLIMITED', '2026-01-01', '2026-12-31', 5000.00)");
+        }
+
+        Flyway latestFlyway = Flyway.configure()
+                .dataSource(url, "sa", "")
+                .locations("classpath:db/migration")
+                .load();
+        latestFlyway.migrate();
+
+        try (Connection conn = DriverManager.getConnection(url, "sa", "");
+             Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT full_name, preferred_locker FROM clients WHERE id = 1")) {
+            assertTrue(rs.next());
+            assertEquals("Legacy Client", rs.getString("full_name"));
+            assertNull(rs.getString("preferred_locker"));
+            st.execute("INSERT INTO visits (client_id, membership_id, entry_time, locker_number, active_locker, active_client_id) VALUES (1, 1, CURRENT_TIMESTAMP, 'L-101', 'L-101', 1)");
+        }
+    }
+
+    @Test
+    void testConcurrentCheckInAndFreezeMaintainConsistentPostLockInvariant() throws Exception {
+        Client client = clientService.createClient("Concurrent User", "+79998880001", "concurrent@test.com", LocalDate.of(1991, 6, 15));
+        Membership membership = membershipService.createMembership(client.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(3000));
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicInteger successes = new AtomicInteger(0);
+        AtomicInteger domainRejections = new AtomicInteger(0);
+
+        Callable<Void> checkInTask = () -> {
+            ready.countDown();
+            start.await(5, TimeUnit.SECONDS);
+            try {
+                gymOperationService.checkIn(membership.getId(), LocalDateTime.now(), null);
+                successes.incrementAndGet();
+            } catch (BusinessRuleException | ConflictException ex) {
+                domainRejections.incrementAndGet();
+            }
+            return null;
+        };
+
+        Callable<Void> freezeTask = () -> {
+            ready.countDown();
+            start.await(5, TimeUnit.SECONDS);
+            try {
+                gymOperationService.freezeMembership(membership.getId(), 5, LocalDate.now());
+                successes.incrementAndGet();
+            } catch (BusinessRuleException | ConflictException ex) {
+                domainRejections.incrementAndGet();
+            }
+            return null;
+        };
+
+        try {
+            Future<Void> f1 = pool.submit(checkInTask);
+            Future<Void> f2 = pool.submit(freezeTask);
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            f1.get(10, TimeUnit.SECONDS);
+            f2.get(10, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertEquals(1, successes.get());
+        assertEquals(1, domainRejections.get());
+
+        Membership persisted = membershipRepository.findById(membership.getId()).orElseThrow();
+        List<Visit> visits = visitRepository.findByClientId(client.getId());
+        if (persisted.getStatus() == MembershipStatus.FROZEN) {
+            assertTrue(visits.isEmpty());
+        } else {
+            assertEquals(MembershipStatus.ACTIVE, persisted.getStatus());
+            assertEquals(1, visits.size());
+        }
+    }
+}
