@@ -12,12 +12,25 @@ import java.util.Optional;
 
 public interface VisitRepository extends JpaRepository<Visit, Long>, VisitRepositoryCustom {
 
+    @Query("SELECT v.client.id FROM Visit v WHERE v.id = :id")
+    Optional<Long> findClientIdById(@Param("id") Long id);
+
     @Query("SELECT v FROM Visit v JOIN FETCH v.client JOIN FETCH v.membership WHERE v.id = :id")
     Optional<Visit> findWithDetailsById(@Param("id") Long id);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT v FROM Visit v WHERE v.id = :id")
     Optional<Visit> findByIdForUpdate(@Param("id") Long id);
+
+    @Query("SELECT DISTINCT v.client.id FROM Visit v WHERE v.status = app.domain.model.VisitStatus.IN_PROGRESS ORDER BY v.client.id")
+    List<Long> findActiveClientIds();
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT v FROM Visit v WHERE v.status = app.domain.model.VisitStatus.IN_PROGRESS ORDER BY v.id")
+    List<Visit> findAllActiveForUpdate();
+
+    @Query("SELECT COUNT(v) FROM Visit v WHERE v.status = app.domain.model.VisitStatus.IN_PROGRESS")
+    long countActiveVisits();
 
     @Query("SELECT v FROM Visit v WHERE v.client.id = :clientId ORDER BY v.id")
     List<Visit> findByClientId(@Param("clientId") Long clientId);

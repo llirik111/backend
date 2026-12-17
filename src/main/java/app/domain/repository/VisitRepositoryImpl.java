@@ -19,7 +19,12 @@ public class VisitRepositoryImpl implements VisitRepositoryCustom {
     private EntityManager entityManager;
 
     @Override
-    public List<Visit> findByFilter(Long clientId, VisitStatus status) {
+    public void acquireLockerAllocationLock() {
+        entityManager.createNativeQuery("SELECT id FROM locker_allocator WHERE id = 1 FOR UPDATE").getSingleResult();
+    }
+
+    @Override
+    public List<Visit> findByFilter(Long ownerId, Long clientId, VisitStatus status) {
         CriteriaBuilder cb = entityManager.getCriteriaBuilder();
         CriteriaQuery<Visit> cq = cb.createQuery(Visit.class);
         Root<Visit> root = cq.from(Visit.class);
@@ -27,6 +32,9 @@ public class VisitRepositoryImpl implements VisitRepositoryCustom {
         root.fetch("membership", JoinType.INNER);
 
         List<Predicate> predicates = new ArrayList<>();
+        if (ownerId != null) {
+            predicates.add(cb.equal(root.get("client").get("ownerId"), ownerId));
+        }
         if (clientId != null) {
             predicates.add(cb.equal(root.get("client").get("id"), clientId));
         }

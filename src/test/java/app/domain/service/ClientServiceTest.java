@@ -3,6 +3,7 @@ package app.domain.service;
 import app.domain.exception.ConflictException;
 import app.domain.exception.NotFoundException;
 import app.domain.exception.ValidationException;
+import app.domain.model.Actor;
 import app.domain.model.Client;
 import app.domain.model.ClientStatus;
 import app.domain.model.Membership;
@@ -10,9 +11,11 @@ import app.domain.model.UnlimitedMembership;
 import app.domain.model.Visit;
 import app.domain.repository.ClientRepository;
 import app.domain.repository.MembershipRepository;
+import app.domain.repository.UserRepository;
 import app.domain.repository.VisitRepository;
 import app.storage.InMemoryClientRepository;
 import app.storage.InMemoryMembershipRepository;
+import app.storage.InMemoryUserRepository;
 import app.storage.InMemoryVisitRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,6 +35,7 @@ public class ClientServiceTest {
     private ClientRepository clientRepository;
     private MembershipRepository membershipRepository;
     private VisitRepository visitRepository;
+    private UserRepository userRepository;
     private ClientService clientService;
     private GymOperationService gymOperationService;
 
@@ -40,8 +44,10 @@ public class ClientServiceTest {
         clientRepository = InMemoryClientRepository.create();
         membershipRepository = InMemoryMembershipRepository.create();
         visitRepository = InMemoryVisitRepository.create();
-        clientService = new ClientService(clientRepository, membershipRepository, visitRepository);
-        gymOperationService = new GymOperationService(membershipRepository, visitRepository, clientService);
+        userRepository = InMemoryUserRepository.create();
+        Actor.Provider actorProvider = () -> Actor.admin(null);
+        clientService = new ClientService(clientRepository, membershipRepository, visitRepository, userRepository, actorProvider);
+        gymOperationService = new GymOperationService(membershipRepository, visitRepository, clientRepository, userRepository, clientService, actorProvider);
     }
 
     @Test
@@ -107,13 +113,13 @@ public class ClientServiceTest {
         assertThrows(NotFoundException.class, () -> clientService.getClient(clean.getId()));
 
         Client c = clientService.createClient("Ivan Ivanov", "+79991112233", "ivan@test.com", LocalDate.of(1990, 1, 1));
-        Membership m = membershipRepository.save(UnlimitedMembership.create(c.getId(), LocalDate.now(), 30, BigDecimal.valueOf(1000)));
+        Membership m = membershipRepository.save(UnlimitedMembership.create(c, LocalDate.now(), 30, BigDecimal.valueOf(1000)));
         assertThrows(ConflictException.class, () -> clientService.deleteClient(c.getId()));
 
         gymOperationService.freezeMembership(m.getId(), 5, LocalDate.now());
         assertThrows(ConflictException.class, () -> clientService.deleteClient(c.getId()));
 
-        Visit visit = visitRepository.save(Visit.start(c.getId(), m.getId(), LocalDateTime.now(), "L-101"));
+        Visit visit = visitRepository.save(Visit.start(c, m, LocalDateTime.now(), "L-101"));
         assertThrows(ConflictException.class, () -> clientService.deleteClient(c.getId()));
 
         visit.complete(LocalDateTime.now().plusHours(1));

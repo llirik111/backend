@@ -2,7 +2,10 @@ package app.domain.service;
 
 import app.domain.exception.ConflictException;
 import app.domain.exception.NotFoundException;
+import app.domain.exception.UnauthorizedException;
 import app.domain.exception.ValidationException;
+import app.domain.model.Actor;
+import app.domain.model.AppUser;
 import app.domain.model.Client;
 import app.domain.model.ClientStatus;
 import app.domain.model.Membership;
@@ -10,6 +13,7 @@ import app.domain.model.UnlimitedMembership;
 import app.domain.model.VisitBasedMembership;
 import app.domain.repository.ClientRepository;
 import app.domain.repository.MembershipRepository;
+import app.domain.repository.UserRepository;
 import app.domain.repository.VisitRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,11 +28,35 @@ public class ClientService {
     private final ClientRepository clientRepository;
     private final MembershipRepository membershipRepository;
     private final VisitRepository visitRepository;
+    private final UserRepository userRepository;
+    private final Actor.Provider actorProvider;
 
-    public ClientService(ClientRepository clientRepository, MembershipRepository membershipRepository, VisitRepository visitRepository) {
+    public ClientService(
+            ClientRepository clientRepository,
+            MembershipRepository membershipRepository,
+            VisitRepository visitRepository,
+            UserRepository userRepository,
+            Actor.Provider actorProvider
+    ) {
         this.clientRepository = clientRepository;
         this.membershipRepository = membershipRepository;
         this.visitRepository = visitRepository;
+        this.userRepository = userRepository;
+        this.actorProvider = actorProvider;
+    }
+
+    Actor resolveActiveActor() {
+        Actor actor = actorProvider.currentActor();
+        actor.requireAuthenticated();
+        if (actor.userId() == null) {
+            return actor;
+        }
+        AppUser user = userRepository.findById(actor.userId())
+                .orElseThrow(() -> new UnauthorizedException("Authenticated user not found"));
+        if (!user.isEnabled()) {
+            throw new UnauthorizedException("User account is locked");
+        }
+        return new Actor(user.getId(), user.getRole());
     }
 
     @Transactional
@@ -38,6 +66,16 @@ public class ClientService {
 
     @Transactional
     public Client createClient(String fullName, String phone, String email, LocalDate birthDate, String preferredLocker) {
+        Actor actor = actorProvider.currentActor();
+        actor.requireAuthenticated();
+        AppUser owner = null;
+        if (actor.userId() != null) {
+            owner = userRepository.findById(actor.userId())
+                    .orElseThrow(() -> new UnauthorizedException("Authenticated user not found"));
+            if (!owner.isEnabled()) {
+                throw new UnauthorizedException("User account is locked");
+            }
+        }
         Client client = Client.create(fullName, phone, email, birthDate, preferredLocker);
         if (clientRepository.findByPhone(client.getPhone()).isPresent()) {
             throw new ConflictException("Client with phone " + client.getPhone() + " already exists");
@@ -45,17 +83,31 @@ public class ClientService {
         if (clientRepository.findByEmailIgnoreCase(client.getEmail()).isPresent()) {
             throw new ConflictException("Client with email " + client.getEmail() + " already exists");
         }
+        if (owner != null) {
+            client.setOwner(owner);
+        }
         return clientRepository.saveAndFlush(client);
     }
 
     @Transactional(readOnly = true)
     public Client getClient(Long id) {
+        Actor actor = resolveActiveActor();
         if (id == null) throw new ValidationException("Client id must not be null");
-        return clientRepository.findById(id).orElseThrow(() -> new NotFoundException("Client not found with id: " + id));
+        Client client = clientRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException("Client not found with id: " + id));
+        actor.requireOwnerOrAdmin(client.getOwnerId());
+        return client;
     }
 
     @Transactional
     public Client getClientForUpdate(Long id) {
+        Actor actor = resolveActiveActor();
+        Client client = getClientForUpdateUnchecked(id);
+        actor.requireOwnerOrAdmin(client.getOwnerId());
+        return client;
+    }
+
+    Client getClientForUpdateUnchecked(Long id) {
         if (id == null) throw new ValidationException("Client id must not be null");
         return clientRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new NotFoundException("Client not found with id: " + id));
@@ -105,30 +157,53 @@ public class ClientService {
 
     @Transactional(readOnly = true)
     public List<Client> listClients(String query, ClientStatus status) {
-        return clientRepository.findByFilter(query, status);
+        Actor actor = resolveActiveActor();
+        Long ownerFilter = actor.isAdmin() ? null : actor.userId();
+        return clientRepository.findByFilter(ownerFilter, query, status);
     }
 
     @Transactional(readOnly = true)
     public List<Client> listClientsWithMemberships() {
-        return clientRepository.findAllWithMemberships();
+        Actor actor = actorProvider.currentActor();
+        actor.requireAuthenticated();
+        if (actor.isAdmin()) {
+            return clientRepository.findAllWithMemberships();
+        }
+        return clientRepository.findAllWithMembershipsByOwnerId(actor.userId());
     }
 
     @Transactional
     public Client blockClient(Long id) {
-        Client client = getClientForUpdate(id);
+        resolveActiveActor().requireAdmin();
+        Client client = getClientForUpdateUnchecked(id);
         client.block();
         return clientRepository.saveAndFlush(client);
     }
 
     @Transactional
     public Client unblockClient(Long id) {
-        Client client = getClientForUpdate(id);
+        resolveActiveActor().requireAdmin();
+        Client client = getClientForUpdateUnchecked(id);
         client.unblock();
         return clientRepository.saveAndFlush(client);
     }
 
     @Transactional
+    public Client assignOwner(Long clientId, Long targetUserId) {
+        resolveActiveActor().requireAdmin();
+        if (clientId == null || targetUserId == null) {
+            throw new ValidationException("Client id and user id must not be null");
+        }
+        AppUser targetUser = userRepository.findById(targetUserId)
+                .orElseThrow(() -> new NotFoundException("User not found with id: " + targetUserId));
+        Client client = getClientForUpdateUnchecked(clientId);
+        client.setOwner(targetUser);
+        return clientRepository.saveAndFlush(client);
+    }
+
+    @Transactional
     public int seed(int clientsCount, int membershipsPerClient) {
+        resolveActiveActor().requireAdmin();
         if (clientsCount <= 0 || clientsCount > 10000) {
             throw new ValidationException("Clients count must be between 1 and 10000");
         }

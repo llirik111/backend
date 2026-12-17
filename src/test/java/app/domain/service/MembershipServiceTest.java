@@ -4,6 +4,7 @@ import app.domain.exception.BusinessRuleException;
 import app.domain.exception.ConflictException;
 import app.domain.exception.NotFoundException;
 import app.domain.exception.ValidationException;
+import app.domain.model.Actor;
 import app.domain.model.Client;
 import app.domain.model.Membership;
 import app.domain.model.MembershipStatus;
@@ -11,9 +12,11 @@ import app.domain.model.MembershipType;
 import app.domain.model.Visit;
 import app.domain.repository.ClientRepository;
 import app.domain.repository.MembershipRepository;
+import app.domain.repository.UserRepository;
 import app.domain.repository.VisitRepository;
 import app.storage.InMemoryClientRepository;
 import app.storage.InMemoryMembershipRepository;
+import app.storage.InMemoryUserRepository;
 import app.storage.InMemoryVisitRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,6 +35,7 @@ public class MembershipServiceTest {
     private ClientRepository clientRepository;
     private MembershipRepository membershipRepository;
     private VisitRepository visitRepository;
+    private UserRepository userRepository;
     private ClientService clientService;
     private MembershipService membershipService;
     private Client testClient;
@@ -41,8 +45,10 @@ public class MembershipServiceTest {
         clientRepository = InMemoryClientRepository.create();
         membershipRepository = InMemoryMembershipRepository.create();
         visitRepository = InMemoryVisitRepository.create();
-        clientService = new ClientService(clientRepository, membershipRepository, visitRepository);
-        membershipService = new MembershipService(membershipRepository, visitRepository, clientService);
+        userRepository = InMemoryUserRepository.create();
+        Actor.Provider actorProvider = () -> Actor.admin(null);
+        clientService = new ClientService(clientRepository, membershipRepository, visitRepository, userRepository, actorProvider);
+        membershipService = new MembershipService(membershipRepository, visitRepository, clientService, actorProvider);
         testClient = clientService.createClient("Test User", "+79991234567", "test@test.com", LocalDate.of(1990, 1, 1));
     }
 
@@ -107,7 +113,7 @@ public class MembershipServiceTest {
     void testCancelAndTransferMembership() {
         Client other = clientService.createClient("Other User", "+79997654321", "other@test.com", LocalDate.of(1992, 2, 2));
         Membership m = membershipService.createMembership(testClient.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(3000));
-        Visit v = visitRepository.save(Visit.start(testClient.getId(), m.getId(), LocalDateTime.now(), "L-101"));
+        Visit v = visitRepository.save(Visit.start(testClient, m, LocalDateTime.now(), "L-101"));
 
         assertThrows(ConflictException.class, () -> membershipService.cancelMembership(m.getId()));
         assertThrows(ConflictException.class, () -> membershipService.transferMembership(m.getId(), other.getId()));
@@ -128,7 +134,7 @@ public class MembershipServiceTest {
     void testDeletePreservesVisitHistory() {
         Membership unused = membershipService.createMembership(testClient.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(3000));
         Membership used = membershipService.createMembership(testClient.getId(), MembershipType.VISIT_BASED, LocalDate.now(), 30, 5, BigDecimal.valueOf(1500));
-        Visit v = visitRepository.save(Visit.start(testClient.getId(), used.getId(), LocalDateTime.now(), "L-101"));
+        Visit v = visitRepository.save(Visit.start(testClient, used, LocalDateTime.now(), "L-101"));
         v.complete(LocalDateTime.now().plusHours(1));
 
         List<Membership> unlOnly = membershipService.listMemberships(null, MembershipType.UNLIMITED, null);

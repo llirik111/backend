@@ -55,9 +55,14 @@ public class InMemoryClientRepository {
     }
 
     public List<Client> findByFilter(String query, ClientStatus status) {
+        return findByFilter(null, query, status);
+    }
+
+    public List<Client> findByFilter(Long ownerId, String query, ClientStatus status) {
         String queryLower = (query != null && !query.trim().isEmpty()) ? query.trim().toLowerCase(Locale.ROOT) : null;
         return clients.values().stream()
                 .filter(c -> {
+                    if (ownerId != null && !ownerId.equals(c.getOwnerId())) return false;
                     if (status != null && c.getStatus() != status) return false;
                     if (queryLower != null) {
                         return c.getFullName().toLowerCase(Locale.ROOT).contains(queryLower)
@@ -71,7 +76,17 @@ public class InMemoryClientRepository {
     }
 
     public List<Client> findAllWithMemberships() {
-        return new ArrayList<>(clients.values());
+        return clients.values().stream()
+                .sorted((a, b) -> a.getId().compareTo(b.getId()))
+                .toList();
+    }
+
+    public List<Client> findAllWithMembershipsByOwnerId(Long ownerId) {
+        if (ownerId == null) return List.of();
+        return clients.values().stream()
+                .filter(c -> ownerId.equals(c.getOwnerId()))
+                .sorted((a, b) -> a.getId().compareTo(b.getId()))
+                .toList();
     }
 
     public void deleteById(Long id) {
@@ -80,6 +95,10 @@ public class InMemoryClientRepository {
 
     public boolean existsById(Long id) {
         return clients.containsKey(id);
+    }
+
+    public long count() {
+        return clients.size();
     }
 
     public static ClientRepository create() {

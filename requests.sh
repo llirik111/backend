@@ -4,260 +4,106 @@ BASE_URL="http://localhost:8080"
 TODAY=$(date +%Y-%m-%d)
 CHECK_IN_TIME="${TODAY}T12:00:00"
 CHECK_OUT_TIME="${TODAY}T14:00:00"
-BAD_CHECK_OUT_TIME="${TODAY}T14:15:00"
 
-echo "=== 1. Ping endpoint tests ==="
+echo "=== 1. Public Ping and Unauthenticated Access Denial (401) ==="
 curl -i -X GET "${BASE_URL}/ping"
 echo ""
-curl -i -X POST "${BASE_URL}/ping"
+curl -i -X GET "${BASE_URL}/api/clients"
 echo ""
 
-echo "=== 2. Create clients (POST /api/clients) ==="
-curl -i -X POST "${BASE_URL}/api/clients" \
+echo "=== 2. User Registration and Uniqueness Check ==="
+curl -i -X POST "${BASE_URL}/api/auth/register" \
+  -H "Content-Type: application/json" \
+  -d '{"username":"ivan_user","password":"ivanPassword123"}'
+echo ""
+
+curl -i -X POST "${BASE_URL}/api/auth/register" \
+  -H "Content-Type: application/json" \
+  -d '{"username":"maria_user","password":"mariaPassword123"}'
+echo ""
+
+curl -i -X POST "${BASE_URL}/api/auth/register" \
+  -H "Content-Type: application/json" \
+  -d '{"username":"IVAN_USER","password":"duplicatePassword"}'
+echo ""
+
+echo "=== 3. Login and Current User Profile (/api/auth/login & /api/auth/me) ==="
+curl -i -X POST "${BASE_URL}/api/auth/login" \
+  -H "Content-Type: application/json" \
+  -d '{"username":"ivan_user","password":"ivanPassword123"}'
+echo ""
+
+curl -i -u ivan_user:ivanPassword123 -X GET "${BASE_URL}/api/auth/me"
+echo ""
+
+echo "=== 4. Create Owned Clients and Memberships Under Each User ==="
+curl -i -u ivan_user:ivanPassword123 -X POST "${BASE_URL}/api/clients" \
   -H "Content-Type: application/json" \
   -d '{"fullName":"Ivan Ivanov","phone":"+79991112233","email":"ivan@example.com","birthDate":"1995-05-15","preferredLocker":"L-115"}'
 echo ""
 
-curl -i -X POST "${BASE_URL}/api/clients" \
+curl -i -u maria_user:mariaPassword123 -X POST "${BASE_URL}/api/clients" \
   -H "Content-Type: application/json" \
   -d '{"fullName":"Maria Petrova","phone":"+79992223344","email":"maria@example.com","birthDate":"1998-08-20","preferredLocker":"L-120"}'
 echo ""
 
-curl -i -X POST "${BASE_URL}/api/clients" \
-  -H "Content-Type: application/json" \
-  -d '{"fullName":"Alexey Sidorov","phone":"+79993334455","email":"alex@example.com","birthDate":"2000-01-10"}'
-echo ""
-
-echo "=== 3. Validation and Conflict errors on client creation ==="
-curl -i -X POST "${BASE_URL}/api/clients" \
-  -H "Content-Type: application/json" \
-  -d '{"fullName":"","phone":"+79990000000","email":"empty@example.com","birthDate":"1990-01-01"}'
-echo ""
-
-curl -i -X POST "${BASE_URL}/api/clients" \
-  -H "Content-Type: application/json" \
-  -d '{"fullName":"Invalid Email","phone":"+79990000001","email":"not-an-email","birthDate":"1990-01-01"}'
-echo ""
-
-curl -i -X POST "${BASE_URL}/api/clients" \
-  -H "Content-Type: application/json" \
-  -d '{"fullName":"Invalid Locker","phone":"+79990000002","email":"locker_err@example.com","birthDate":"1990-01-01","preferredLocker":"L-0101"}'
-echo ""
-
-curl -i -X POST "${BASE_URL}/api/clients" \
-  -H "Content-Type: application/json" \
-  -d '{"fullName":"Duplicate Phone","phone":"+79991112233","email":"other@example.com","birthDate":"1990-01-01"}'
-echo ""
-
-curl -i -X POST "${BASE_URL}/api/clients" \
-  -H "Content-Type: application/json" \
-  -d '{"fullName":"Duplicate Email Case","phone":"+79990000003","email":"IVAN@EXAMPLE.COM","birthDate":"1990-01-01"}'
-echo ""
-
-curl -i -X POST "${BASE_URL}/api/clients" \
-  -H "Content-Type: application/json" \
-  -d 'null'
-echo ""
-
-echo "=== 4. Get and filter clients (GET /api/clients) ==="
-curl -i -X GET "${BASE_URL}/api/clients"
-echo ""
-
-curl -i -X GET "${BASE_URL}/api/clients?query=Petrova"
-echo ""
-
-curl -i -X GET "${BASE_URL}/api/clients/1"
-echo ""
-
-curl -i -X GET "${BASE_URL}/api/clients/999"
-echo ""
-
-curl -i -X GET "${BASE_URL}/api/clients/abc"
-echo ""
-
-echo "=== 5. Update, block, unblock and delete client ==="
-curl -i -X PUT "${BASE_URL}/api/clients/1" \
-  -H "Content-Type: application/json" \
-  -d '{"fullName":"Ivan Ivanov Updated","phone":"+79991112233","email":"ivan_new@example.com","birthDate":"1995-05-15","preferredLocker":"L-116"}'
-echo ""
-
-curl -i -X PUT "${BASE_URL}/api/clients/1" \
-  -H "Content-Type: application/json" \
-  -d '{"fullName":"Should Not Change","phone":"+79991112233","email":"bad-email","birthDate":"1995-05-15"}'
-echo ""
-
-curl -i -X GET "${BASE_URL}/api/clients/1"
-echo ""
-
-curl -i -X POST "${BASE_URL}/api/clients/3/block"
-echo ""
-
-curl -i -X POST "${BASE_URL}/api/clients/3/unblock"
-echo ""
-
-curl -i -X DELETE "${BASE_URL}/api/clients/3"
-echo ""
-
-curl -i -X GET "${BASE_URL}/api/clients/3"
-echo ""
-
-echo "=== 6. Create memberships (POST /api/memberships) ==="
-curl -i -X POST "${BASE_URL}/api/memberships" \
+curl -i -u ivan_user:ivanPassword123 -X POST "${BASE_URL}/api/memberships" \
   -H "Content-Type: application/json" \
   -d "{\"clientId\":1,\"type\":\"UNLIMITED\",\"startDate\":\"${TODAY}\",\"durationDays\":30,\"price\":4500.00}"
 echo ""
 
-curl -i -X POST "${BASE_URL}/api/memberships" \
+curl -i -u maria_user:mariaPassword123 -X POST "${BASE_URL}/api/memberships" \
   -H "Content-Type: application/json" \
-  -d "{\"clientId\":2,\"type\":\"VISIT_BASED\",\"startDate\":\"${TODAY}\",\"durationDays\":30,\"totalVisits\":1,\"price\":1200.00}"
+  -d "{\"clientId\":2,\"type\":\"VISIT_BASED\",\"startDate\":\"${TODAY}\",\"durationDays\":30,\"totalVisits\":5,\"price\":2500.00}"
 echo ""
 
-echo "=== 7. Membership validation errors and foreign key non-existent client check ==="
-curl -i -X POST "${BASE_URL}/api/memberships" \
+echo "=== 5. Resource Isolation and Forbidden Operations (403) ==="
+curl -i -u ivan_user:ivanPassword123 -X GET "${BASE_URL}/api/clients"
+echo ""
+
+curl -i -u ivan_user:ivanPassword123 -X GET "${BASE_URL}/api/clients/2"
+echo ""
+
+curl -i -u ivan_user:ivanPassword123 -X PUT "${BASE_URL}/api/clients/2" \
   -H "Content-Type: application/json" \
-  -d "{\"clientId\":2,\"type\":\"VISIT_BASED\",\"startDate\":\"${TODAY}\",\"durationDays\":30,\"price\":1000.00}"
+  -d '{"fullName":"Unauthorized Edit","phone":"+79992223344","email":"maria@example.com","birthDate":"1998-08-20"}'
 echo ""
 
-curl -i -X POST "${BASE_URL}/api/memberships" \
-  -H "Content-Type: application/json" \
-  -d "{\"clientId\":999999,\"type\":\"UNLIMITED\",\"startDate\":\"${TODAY}\",\"durationDays\":30,\"price\":1000.00}"
+curl -i -u ivan_user:ivanPassword123 -X POST "${BASE_URL}/api/clients/2/block"
 echo ""
 
-curl -i -X POST "${BASE_URL}/api/memberships" \
-  -H "Content-Type: application/json" \
-  -d "{\"clientId\":1,\"type\":\"UNLIMITED\",\"startDate\":\"${TODAY}\",\"durationDays\":30,\"price\":-500.00}"
+curl -i -u ivan_user:ivanPassword123 -X GET "${BASE_URL}/api/admin/users"
 echo ""
 
-curl -i -X PUT "${BASE_URL}/api/memberships/1" \
-  -H "Content-Type: application/json" \
-  -d '{"endDate":"2027-12-31","price":-200.00}'
-echo ""
-
-curl -i -X PUT "${BASE_URL}/api/memberships/1" \
-  -H "Content-Type: application/json" \
-  -d '{"endDate":"2027-12-15","price":5200.00}'
-echo ""
-
-echo "=== 8. Get and filter memberships (GET /api/memberships) ==="
-curl -i -X GET "${BASE_URL}/api/memberships"
-echo ""
-
-curl -i -X GET "${BASE_URL}/api/memberships?clientId=1"
-echo ""
-
-curl -i -X GET "${BASE_URL}/api/memberships?type=VISIT_BASED"
-echo ""
-
-echo "=== 9. Freeze, frozen-client deletion guard, and Unfreeze ==="
-curl -i -X POST "${BASE_URL}/api/memberships/1/freeze" \
-  -H "Content-Type: application/json" \
-  -d "{\"days\":10,\"requestDate\":\"${TODAY}\"}"
-echo ""
-
-curl -i -X DELETE "${BASE_URL}/api/clients/1"
-echo ""
-
-curl -i -X POST "${BASE_URL}/api/memberships/1/freeze" \
-  -H "Content-Type: application/json" \
-  -d "{\"days\":5,\"requestDate\":\"${TODAY}\"}"
-echo ""
-
-curl -i -X POST "${BASE_URL}/api/memberships/2/freeze" \
-  -H "Content-Type: application/json" \
-  -d "{\"days\":7,\"requestDate\":\"${TODAY}\"}"
-echo ""
-
-curl -i -X POST "${BASE_URL}/api/memberships/1/check-in" \
-  -H "Content-Type: application/json" \
-  -d "{\"visitTime\":\"${CHECK_IN_TIME}\",\"preferredLocker\":\"L-105\"}"
-echo ""
-
-curl -i -X POST "${BASE_URL}/api/memberships/1/unfreeze" \
-  -H "Content-Type: application/json" \
-  -d "{\"requestDate\":\"${TODAY}\"}"
-echo ""
-
-echo "=== 10. Multi-object Check-in, Atomic Rollback on conflict, and Locker Validation ==="
-curl -i -X POST "${BASE_URL}/api/memberships/1/check-in" \
-  -H "Content-Type: application/json" \
-  -d "{\"visitTime\":\"${CHECK_IN_TIME}\",\"preferredLocker\":\"L-999\"}"
-echo ""
-
-curl -i -X POST "${BASE_URL}/api/memberships/1/check-in" \
-  -H "Content-Type: application/json" \
-  -d "{\"visitTime\":\"${CHECK_IN_TIME}\",\"preferredLocker\":\"L-0101\"}"
-echo ""
-
-curl -i -X POST "${BASE_URL}/api/memberships/1/check-in" \
-  -H "Content-Type: application/json" \
-  -d "{\"visitTime\":\"${CHECK_IN_TIME}\",\"preferredLocker\":\"L-101\"}"
-echo ""
-
-curl -i -X POST "${BASE_URL}/api/memberships/2/check-in" \
-  -H "Content-Type: application/json" \
-  -d "{\"visitTime\":\"${CHECK_IN_TIME}\",\"preferredLocker\":\"L-101\"}"
-echo ""
-
-curl -i -X GET "${BASE_URL}/api/memberships/2"
-echo ""
-
-curl -i -X POST "${BASE_URL}/api/memberships/2/check-in" \
+echo "=== 6. Check-in, Check-out, and Cross-User Membership Transfer ==="
+curl -i -u ivan_user:ivanPassword123 -X POST "${BASE_URL}/api/memberships/1/check-in" \
   -H "Content-Type: application/json" \
   -d "{\"visitTime\":\"${CHECK_IN_TIME}\"}"
 echo ""
 
-curl -i -X GET "${BASE_URL}/api/memberships/2"
-echo ""
-
-curl -i -X POST "${BASE_URL}/api/memberships/2/check-in" \
-  -H "Content-Type: application/json" \
-  -d "{\"visitTime\":\"${CHECK_IN_TIME}\"}"
-echo ""
-
-echo "=== 11. Visits listing, Check-out, and Visit History preservation ==="
-curl -i -X GET "${BASE_URL}/api/visits?status=IN_PROGRESS"
-echo ""
-
-curl -i -X GET "${BASE_URL}/api/visits/1"
-echo ""
-
-curl -i -X POST "${BASE_URL}/api/visits/1/check-out" \
+curl -i -u ivan_user:ivanPassword123 -X POST "${BASE_URL}/api/visits/1/check-out" \
   -H "Content-Type: application/json" \
   -d "{\"exitTime\":\"${CHECK_OUT_TIME}\"}"
 echo ""
 
-curl -i -X POST "${BASE_URL}/api/visits/1/check-out" \
-  -H "Content-Type: application/json" \
-  -d "{\"exitTime\":\"${BAD_CHECK_OUT_TIME}\"}"
+curl -i -u ivan_user:ivanPassword123 -X POST "${BASE_URL}/api/memberships/1/transfer?targetClientId=2"
 echo ""
 
-curl -i -X DELETE "${BASE_URL}/api/memberships/1"
+curl -i -u maria_user:mariaPassword123 -X GET "${BASE_URL}/api/memberships"
 echo ""
 
-curl -i -X POST "${BASE_URL}/api/memberships/1/cancel"
+echo "=== 7. Administrator Operations (/api/admin & Club Management) ==="
+curl -i -u admin:admin123 -X GET "${BASE_URL}/api/admin/users"
 echo ""
 
-curl -i -X DELETE "${BASE_URL}/api/memberships/1"
+curl -i -u admin:admin123 -X GET "${BASE_URL}/api/admin/stats"
 echo ""
 
-echo "=== 12. Bulk seeding and N+1 prevention test ==="
-curl -i -X POST "${BASE_URL}/api/clients/seed?clients=50&membershipsPerClient=2"
+curl -i -u admin:admin123 -X POST "${BASE_URL}/api/clients/2/block"
 echo ""
 
-curl -i -X GET "${BASE_URL}/api/clients/with-memberships"
+curl -i -u admin:admin123 -X POST "${BASE_URL}/api/clients/2/unblock"
 echo ""
 
-echo "=== 13. HTTP error handling and resilience ==="
-curl -i -X PUT "${BASE_URL}/ping"
-echo ""
-
-curl -i -X POST "${BASE_URL}/api/memberships/1/transfer"
-echo ""
-
-curl -i -X POST "${BASE_URL}/api/clients" \
-  -H "Content-Type: application/json" \
-  -d '{"fullName": "Broken Json'
-echo ""
-
-curl -i -X GET "${BASE_URL}/api/non-existent-route"
+curl -i -u admin:admin123 -X POST "${BASE_URL}/api/clients/seed?clients=10&membershipsPerClient=2"
 echo ""

@@ -4,6 +4,7 @@ import app.domain.exception.BusinessRuleException;
 import app.domain.exception.ConflictException;
 import app.domain.exception.NotFoundException;
 import app.domain.exception.ValidationException;
+import app.domain.model.Actor;
 import app.domain.model.Client;
 import app.domain.model.ClientStatus;
 import app.domain.model.DaytimeMembership;
@@ -26,11 +27,18 @@ public class MembershipService {
     private final MembershipRepository membershipRepository;
     private final VisitRepository visitRepository;
     private final ClientService clientService;
+    private final Actor.Provider actorProvider;
 
-    public MembershipService(MembershipRepository membershipRepository, VisitRepository visitRepository, ClientService clientService) {
+    public MembershipService(
+            MembershipRepository membershipRepository,
+            VisitRepository visitRepository,
+            ClientService clientService,
+            Actor.Provider actorProvider
+    ) {
         this.membershipRepository = membershipRepository;
         this.visitRepository = visitRepository;
         this.clientService = clientService;
+        this.actorProvider = actorProvider;
     }
 
     @Transactional
@@ -56,21 +64,29 @@ public class MembershipService {
 
     @Transactional(readOnly = true)
     public Membership getMembership(Long id) {
+        Actor actor = clientService.resolveActiveActor();
         if (id == null) throw new ValidationException("Membership id must not be null");
-        return membershipRepository.findWithClientById(id)
+        Membership membership = membershipRepository.findWithClientById(id)
                 .orElseThrow(() -> new NotFoundException("Membership not found with id: " + id));
+        actor.requireOwnerOrAdmin(membership.getClient().getOwnerId());
+        return membership;
     }
 
     @Transactional
     public Membership updateMembership(Long id, LocalDate endDate, BigDecimal price) {
-        Membership membership = getMembershipForUpdate(id);
-        membership.update(endDate, price);
-        return membershipRepository.saveAndFlush(membership);
+        Actor actor = clientService.resolveActiveActor();
+        actor.requireAdmin();
+        LockedMembershipContext ctx = lockClientAndMembership(id);
+        ctx.membership().update(endDate, price);
+        return membershipRepository.saveAndFlush(ctx.membership());
     }
 
     @Transactional
     public void deleteMembership(Long id) {
-        Membership membership = getMembershipForUpdate(id);
+        Actor actor = clientService.resolveActiveActor();
+        LockedMembershipContext ctx = lockClientAndMembership(id);
+        actor.requireOwnerOrAdmin(ctx.client().getOwnerId());
+        Membership membership = ctx.membership();
         if (visitRepository.existsActiveByMembershipId(membership.getId())) {
             throw new ConflictException("Cannot delete membership while client is using it inside the gym");
         }
@@ -82,7 +98,10 @@ public class MembershipService {
 
     @Transactional
     public Membership cancelMembership(Long id) {
-        Membership membership = getMembershipForUpdate(id);
+        Actor actor = clientService.resolveActiveActor();
+        LockedMembershipContext ctx = lockClientAndMembership(id);
+        actor.requireOwnerOrAdmin(ctx.client().getOwnerId());
+        Membership membership = ctx.membership();
         if (visitRepository.existsActiveByMembershipId(membership.getId())) {
             throw new ConflictException("Cannot cancel membership while a visit is in progress");
         }
@@ -92,24 +111,26 @@ public class MembershipService {
 
     @Transactional
     public Membership transferMembership(Long membershipId, Long targetClientId) {
+        Actor actor = clientService.resolveActiveActor();
         if (membershipId == null || targetClientId == null) {
             throw new ValidationException("Membership id and target client id must not be null");
         }
         Long sourceClientId = membershipRepository.findClientIdById(membershipId)
                 .orElseThrow(() -> new NotFoundException("Membership not found with id: " + membershipId));
         if (sourceClientId.equals(targetClientId)) {
+            Client sourceClient = clientService.getClientForUpdateUnchecked(sourceClientId);
+            actor.requireOwnerOrAdmin(sourceClient.getOwnerId());
             throw new ConflictException("Membership is already owned by this client");
         }
         Long firstLockId = Math.min(sourceClientId, targetClientId);
         Long secondLockId = Math.max(sourceClientId, targetClientId);
-        Client firstClient = clientService.getClientForUpdate(firstLockId);
-        Client secondClient = clientService.getClientForUpdate(secondLockId);
+        Client firstClient = clientService.getClientForUpdateUnchecked(firstLockId);
+        Client secondClient = clientService.getClientForUpdateUnchecked(secondLockId);
+        Client sourceClient = sourceClientId.equals(firstLockId) ? firstClient : secondClient;
         Client targetClient = targetClientId.equals(firstLockId) ? firstClient : secondClient;
 
+        actor.requireOwnerOrAdmin(sourceClient.getOwnerId());
         Membership membership = getMembershipForUpdate(membershipId);
-        if (membership.getClientId().equals(targetClientId)) {
-            throw new ConflictException("Membership is already owned by this client");
-        }
         if (!sourceClientId.equals(membership.getClientId())) {
             throw new ConflictException("Membership ownership changed concurrently, please retry");
         }
@@ -128,12 +149,36 @@ public class MembershipService {
 
     @Transactional(readOnly = true)
     public List<Membership> listMemberships(Long clientId, MembershipType type, MembershipStatus status) {
-        return membershipRepository.findByFilter(clientId, type, status);
+        Actor actor = clientService.resolveActiveActor();
+        if (actor.isAdmin()) {
+            return membershipRepository.findByFilter(null, clientId, type, status);
+        }
+        if (clientId != null) {
+            Client client = clientService.getClient(clientId);
+            return membershipRepository.findByFilter(actor.userId(), client.getId(), type, status);
+        }
+        return membershipRepository.findByFilter(actor.userId(), null, type, status);
+    }
+
+    private LockedMembershipContext lockClientAndMembership(Long membershipId) {
+        if (membershipId == null) throw new ValidationException("Membership id must not be null");
+        Long clientId = membershipRepository.findClientIdById(membershipId)
+                .orElseThrow(() -> new NotFoundException("Membership not found with id: " + membershipId));
+        Client client = clientService.getClientForUpdateUnchecked(clientId);
+        Membership membership = getMembershipForUpdate(membershipId);
+        if (!clientId.equals(membership.getClientId())) {
+            throw new ConflictException("Membership ownership changed concurrently, please retry");
+        }
+        membership.setClient(client);
+        return new LockedMembershipContext(client, membership);
     }
 
     private Membership getMembershipForUpdate(Long id) {
         if (id == null) throw new ValidationException("Membership id must not be null");
         return membershipRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new NotFoundException("Membership not found with id: " + id));
+    }
+
+    private record LockedMembershipContext(Client client, Membership membership) {
     }
 }

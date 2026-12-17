@@ -17,6 +17,7 @@ public record ClientWithMembershipsResponse(
         Instant createdAt,
         Instant updatedAt,
         String preferredLocker,
+        Long ownerId,
         List<MembershipResponse> memberships
 ) {
     public static ClientWithMembershipsResponse fromDomain(Client c) {
@@ -26,7 +27,7 @@ public record ClientWithMembershipsResponse(
         return new ClientWithMembershipsResponse(
                 c.getId(), c.getFullName(), c.getPhone(), c.getEmail(),
                 c.getBirthDate(), c.getStatus(), c.getCreatedAt(), c.getUpdatedAt(),
-                c.getPreferredLocker(), mResponses
+                c.getPreferredLocker(), c.getOwnerId(), mResponses
         );
     }
 }
