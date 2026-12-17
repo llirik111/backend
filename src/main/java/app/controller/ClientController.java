@@ -9,6 +9,7 @@ import app.http.dto.ClientResponse;
 import app.http.dto.ClientWithMembershipsResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -45,6 +46,7 @@ public class ClientController {
     }
 
     @PostMapping("/seed")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Map<String, Object>> seed(
             @RequestParam(defaultValue = "50") int clients,
             @RequestParam(defaultValue = "2") int membershipsPerClient) {
@@ -77,11 +79,13 @@ public class ClientController {
     }
 
     @PostMapping("/{id}/block")
+    @PreAuthorize("hasRole('ADMIN')")
     public ClientResponse block(@PathVariable Long id) {
         return ClientResponse.fromDomain(clientService.blockClient(id));
     }
 
     @PostMapping("/{id}/unblock")
+    @PreAuthorize("hasRole('ADMIN')")
     public ClientResponse unblock(@PathVariable Long id) {
         return ClientResponse.fromDomain(clientService.unblockClient(id));
     }

@@ -31,8 +31,32 @@ public class InMemoryVisitRepository {
         return save(visit);
     }
 
+    public List<Visit> saveAllAndFlush(Iterable<Visit> entities) {
+        List<Visit> saved = new ArrayList<>();
+        for (Visit v : entities) {
+            saved.add(save(v));
+        }
+        return saved;
+    }
+
+    public void acquireLockerAllocationLock() {
+    }
+
     public Optional<Visit> findById(Long id) {
         return Optional.ofNullable(visits.get(id));
+    }
+
+    public Optional<Long> findClientIdById(Long id) {
+        return findById(id).map(Visit::getClientId);
+    }
+
+    public List<Long> findActiveClientIds() {
+        return visits.values().stream()
+                .filter(v -> v.getStatus() == VisitStatus.IN_PROGRESS && v.getClientId() != null)
+                .map(Visit::getClientId)
+                .distinct()
+                .sorted()
+                .toList();
     }
 
     public Optional<Visit> findWithDetailsById(Long id) {
@@ -41,6 +65,17 @@ public class InMemoryVisitRepository {
 
     public Optional<Visit> findByIdForUpdate(Long id) {
         return findById(id);
+    }
+
+    public List<Visit> findAllActiveForUpdate() {
+        return visits.values().stream()
+                .filter(v -> v.getStatus() == VisitStatus.IN_PROGRESS)
+                .sorted((a, b) -> a.getId().compareTo(b.getId()))
+                .toList();
+    }
+
+    public long countActiveVisits() {
+        return visits.values().stream().filter(v -> v.getStatus() == VisitStatus.IN_PROGRESS).count();
     }
 
     public List<Visit> findAll() {
@@ -53,8 +88,16 @@ public class InMemoryVisitRepository {
     }
 
     public List<Visit> findByFilter(Long clientId, VisitStatus status) {
+        return findByFilter(null, clientId, status);
+    }
+
+    public List<Visit> findByFilter(Long ownerId, Long clientId, VisitStatus status) {
         return visits.values().stream()
                 .filter(v -> {
+                    if (ownerId != null) {
+                        Long vOwnerId = v.getClient() != null ? v.getClient().getOwnerId() : null;
+                        if (!ownerId.equals(vOwnerId)) return false;
+                    }
                     if (clientId != null && !clientId.equals(v.getClientId())) return false;
                     if (status != null && v.getStatus() != status) return false;
                     return true;

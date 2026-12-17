@@ -22,4 +22,7 @@ public interface ClientRepository extends JpaRepository<Client, Long>, ClientRep
 
     @Query("SELECT DISTINCT c FROM Client c LEFT JOIN FETCH c.memberships ORDER BY c.id")
     List<Client> findAllWithMemberships();
+
+    @Query("SELECT DISTINCT c FROM Client c LEFT JOIN FETCH c.memberships WHERE c.ownerId = :ownerId ORDER BY c.id")
+    List<Client> findAllWithMembershipsByOwnerId(@Param("ownerId") Long ownerId);
 }

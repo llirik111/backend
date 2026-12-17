@@ -24,13 +24,16 @@ public class MembershipRepositoryImpl implements MembershipRepositoryCustom {
     private EntityManager entityManager;
 
     @Override
-    public List<Membership> findByFilter(Long clientId, MembershipType type, MembershipStatus status) {
+    public List<Membership> findByFilter(Long ownerId, Long clientId, MembershipType type, MembershipStatus status) {
         CriteriaBuilder cb = entityManager.getCriteriaBuilder();
         CriteriaQuery<Membership> cq = cb.createQuery(Membership.class);
         Root<Membership> root = cq.from(Membership.class);
         root.fetch("client", JoinType.INNER);
 
         List<Predicate> predicates = new ArrayList<>();
+        if (ownerId != null) {
+            predicates.add(cb.equal(root.get("client").get("ownerId"), ownerId));
+        }
         if (clientId != null) {
             predicates.add(cb.equal(root.get("client").get("id"), clientId));
         }

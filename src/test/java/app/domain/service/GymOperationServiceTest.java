@@ -11,10 +11,13 @@ import app.domain.model.Visit;
 import app.domain.model.VisitStatus;
 import app.domain.repository.ClientRepository;
 import app.domain.repository.MembershipRepository;
+import app.domain.repository.UserRepository;
 import app.domain.repository.VisitRepository;
 import app.storage.InMemoryClientRepository;
 import app.storage.InMemoryMembershipRepository;
+import app.storage.InMemoryUserRepository;
 import app.storage.InMemoryVisitRepository;
+import app.storage.TestActorProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -33,6 +36,8 @@ public class GymOperationServiceTest {
     private MembershipRepository membershipRepository;
     private InMemoryVisitRepository inMemoryVisitRepository;
     private VisitRepository visitRepository;
+    private UserRepository userRepository;
+    private TestActorProvider actorProvider;
     private ClientService clientService;
     private MembershipService membershipService;
     private GymOperationService gymOperationService;
@@ -46,9 +51,11 @@ public class GymOperationServiceTest {
         membershipRepository = InMemoryMembershipRepository.create();
         inMemoryVisitRepository = new InMemoryVisitRepository();
         visitRepository = InMemoryVisitRepository.create(inMemoryVisitRepository);
-        clientService = new ClientService(clientRepository, membershipRepository, visitRepository);
-        membershipService = new MembershipService(membershipRepository, visitRepository, clientService);
-        gymOperationService = new GymOperationService(membershipRepository, visitRepository, clientService);
+        userRepository = InMemoryUserRepository.create();
+        actorProvider = TestActorProvider.admin();
+        clientService = new ClientService(clientRepository, membershipRepository, visitRepository, userRepository, actorProvider);
+        membershipService = new MembershipService(membershipRepository, visitRepository, clientService, actorProvider);
+        gymOperationService = new GymOperationService(membershipRepository, visitRepository, clientRepository, userRepository, clientService, actorProvider);
 
         client1 = clientService.createClient("Alice", "+79991111111", "alice@test.com", LocalDate.of(1990, 1, 1));
         client2 = clientService.createClient("Bob", "+79992222222", "bob@test.com", LocalDate.of(1992, 2, 2), "L-150");

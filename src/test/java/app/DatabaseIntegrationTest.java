@@ -3,29 +3,37 @@ package app;
 import app.domain.exception.BusinessRuleException;
 import app.domain.exception.ConflictException;
 import app.domain.exception.ValidationException;
+import app.domain.model.AppUser;
 import app.domain.model.Client;
 import app.domain.model.ClientStatus;
 import app.domain.model.Membership;
 import app.domain.model.MembershipStatus;
 import app.domain.model.MembershipType;
+import app.domain.model.Role;
 import app.domain.model.UnlimitedMembership;
 import app.domain.model.Visit;
 import app.domain.model.VisitStatus;
 import app.domain.repository.ClientRepository;
 import app.domain.repository.MembershipRepository;
+import app.domain.repository.UserRepository;
 import app.domain.repository.VisitRepository;
 import app.domain.service.ClientService;
 import app.domain.service.GymOperationService;
 import app.domain.service.MembershipService;
+import app.domain.service.UserService;
+import app.security.AppUserPrincipal;
 import jakarta.persistence.EntityManagerFactory;
 import org.flywaydb.core.Flyway;
 import org.hibernate.SessionFactory;
 import org.hibernate.stat.Statistics;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.math.BigDecimal;
@@ -60,8 +68,12 @@ public class DatabaseIntegrationTest {
     private ClientRepository clientRepository;
     @Autowired
     private MembershipRepository membershipRepository;
+    @Autowired
+    private UserRepository userRepository;
     @MockitoSpyBean
     private VisitRepository visitRepository;
+    @Autowired
+    private UserService userService;
     @Autowired
     private ClientService clientService;
     @Autowired
@@ -72,6 +84,7 @@ public class DatabaseIntegrationTest {
     private EntityManagerFactory entityManagerFactory;
 
     private Statistics statistics;
+    private AppUser adminUser;
 
     @BeforeEach
     void setUp() {
@@ -79,10 +92,26 @@ public class DatabaseIntegrationTest {
         visitRepository.deleteAllInBatch();
         membershipRepository.deleteAllInBatch();
         clientRepository.deleteAllInBatch();
+        userRepository.deleteAllInBatch();
+        adminUser = userService.ensureAdminUser("admin", "admin123");
+        authenticateInCurrentThread(adminUser);
+
         SessionFactory sessionFactory = entityManagerFactory.unwrap(SessionFactory.class);
         statistics = sessionFactory.getStatistics();
         statistics.setStatisticsEnabled(true);
         statistics.clear();
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
+    }
+
+    private static void authenticateInCurrentThread(AppUser user) {
+        AppUserPrincipal principal = AppUserPrincipal.fromDomain(user);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities())
+        );
     }
 
     @Test
@@ -115,8 +144,9 @@ public class DatabaseIntegrationTest {
     void testDeleteMembershipPreservesVisitHistory() {
         Client client = clientService.createClient("Visitor", "+79991110002", "visitor@test.com", LocalDate.of(1994, 7, 22));
         Membership m = membershipService.createMembership(client.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(2000));
-        Visit v = gymOperationService.checkIn(m.getId(), LocalDateTime.now().minusHours(1), "L-101");
-        gymOperationService.checkOut(v.getId(), LocalDateTime.now());
+        LocalDateTime entryTime = LocalDate.now().atTime(10, 0);
+        Visit v = gymOperationService.checkIn(m.getId(), entryTime, "L-101");
+        gymOperationService.checkOut(v.getId(), entryTime.plusHours(1));
 
         assertThrows(ConflictException.class, () -> membershipService.deleteMembership(m.getId()));
         assertThrows(ConflictException.class, () -> clientService.deleteClient(client.getId()));
@@ -205,6 +235,28 @@ public class DatabaseIntegrationTest {
     }
 
     @Test
+    void testAvoidNPlusOneOnUserScopedBulkFetchWithSqlCount() {
+        AppUser regularUser = userService.register("member_n1", "pass12345");
+        authenticateInCurrentThread(regularUser);
+        for (int i = 1; i <= 15; i++) {
+            Client c = clientService.createClient("Owned " + i, "+7999700" + String.format("%04d", i), "owned" + i + "@test.com", LocalDate.of(1994, 1, 1));
+            membershipService.createMembership(c.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(2500));
+            membershipService.createMembership(c.getId(), MembershipType.DAYTIME, LocalDate.now(), 30, null, BigDecimal.valueOf(1800));
+        }
+        authenticateInCurrentThread(adminUser);
+        clientService.seed(10, 2);
+
+        authenticateInCurrentThread(regularUser);
+        statistics.clear();
+        List<Client> owned = clientService.listClientsWithMemberships();
+        long preparedStatements = statistics.getPrepareStatementCount();
+
+        assertEquals(15, owned.size());
+        assertEquals(30, owned.stream().mapToInt(c -> c.getMemberships().size()).sum());
+        assertEquals(1L, preparedStatements);
+    }
+
+    @Test
     void testLockerAutoAllocationAvoidsPerLockerQueries() {
         for (int i = 1; i <= 30; i++) {
             Client c = clientService.createClient("Auto " + i, "+79995550" + String.format("%03d", i), "auto" + i + "@test.com", LocalDate.of(1990, 1, 1));
@@ -248,7 +300,7 @@ public class DatabaseIntegrationTest {
     }
 
     @Test
-    void testFlywayMigrationPreservesExistingData() throws Exception {
+    void testFlywayMigrationPreservesExistingDataAcrossV1ToV4() throws Exception {
         String url = "jdbc:h2:mem:migration_verify;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1";
         Flyway v1Flyway = Flyway.configure()
                 .dataSource(url, "sa", "")
@@ -271,16 +323,21 @@ public class DatabaseIntegrationTest {
 
         try (Connection conn = DriverManager.getConnection(url, "sa", "");
              Statement st = conn.createStatement();
-             ResultSet rs = st.executeQuery("SELECT full_name, preferred_locker FROM clients WHERE id = 1")) {
+             ResultSet rs = st.executeQuery("SELECT full_name, preferred_locker, owner_id FROM clients WHERE id = 1")) {
             assertTrue(rs.next());
             assertEquals("Legacy Client", rs.getString("full_name"));
             assertNull(rs.getString("preferred_locker"));
+            assertNull(rs.getObject("owner_id"));
+            st.execute("INSERT INTO users (username, password_hash, role, enabled) VALUES ('legacy_owner', '$2a$10$hash', '" + Role.USER.name() + "', TRUE)");
+            st.execute("UPDATE clients SET owner_id = 1 WHERE id = 1");
             st.execute("INSERT INTO visits (client_id, membership_id, entry_time, locker_number, active_locker, active_client_id) VALUES (1, 1, CURRENT_TIMESTAMP, 'L-101', 'L-101', 1)");
         }
     }
 
     @Test
     void testConcurrentCheckInAndFreezeMaintainConsistentPostLockInvariant() throws Exception {
+        AppUser owner = userService.register("concurrent_owner", "pass12345");
+        authenticateInCurrentThread(owner);
         Client client = clientService.createClient("Concurrent User", "+79998880001", "concurrent@test.com", LocalDate.of(1991, 6, 15));
         Membership membership = membershipService.createMembership(client.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(3000));
 
@@ -291,6 +348,7 @@ public class DatabaseIntegrationTest {
         AtomicInteger domainRejections = new AtomicInteger(0);
 
         Callable<Void> checkInTask = () -> {
+            authenticateInCurrentThread(owner);
             ready.countDown();
             start.await(5, TimeUnit.SECONDS);
             try {
@@ -298,11 +356,14 @@ public class DatabaseIntegrationTest {
                 successes.incrementAndGet();
             } catch (BusinessRuleException | ConflictException ex) {
                 domainRejections.incrementAndGet();
+            } finally {
+                SecurityContextHolder.clearContext();
             }
             return null;
         };
 
         Callable<Void> freezeTask = () -> {
+            authenticateInCurrentThread(owner);
             ready.countDown();
             start.await(5, TimeUnit.SECONDS);
             try {
@@ -310,6 +371,8 @@ public class DatabaseIntegrationTest {
                 successes.incrementAndGet();
             } catch (BusinessRuleException | ConflictException ex) {
                 domainRejections.incrementAndGet();
+            } finally {
+                SecurityContextHolder.clearContext();
             }
             return null;
         };

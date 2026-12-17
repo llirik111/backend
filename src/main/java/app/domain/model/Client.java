@@ -5,9 +5,12 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
@@ -51,6 +54,13 @@ public class Client {
     @Column(name = "preferred_locker")
     private String preferredLocker;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "owner_id")
+    private AppUser owner;
+
+    @Column(name = "owner_id", insertable = false, updatable = false)
+    private Long ownerId;
+
     @OneToMany(mappedBy = "client")
     @OrderBy("id")
     private List<Membership> memberships = new ArrayList<>();
@@ -81,6 +91,12 @@ public class Client {
     public static Client create(String fullName, String phone, String email, LocalDate birthDate, String preferredLocker) {
         Instant now = Instant.now();
         return new Client(null, fullName, phone, email, birthDate, ClientStatus.ACTIVE, now, now, preferredLocker);
+    }
+
+    public static Client create(String fullName, String phone, String email, LocalDate birthDate, String preferredLocker, AppUser owner) {
+        Client client = create(fullName, phone, email, birthDate, preferredLocker);
+        client.setOwner(owner);
+        return client;
     }
 
     public void update(String fullName, String phone, String email, LocalDate birthDate) {
@@ -151,6 +167,15 @@ public class Client {
     public Instant getUpdatedAt() { return updatedAt; }
     public String getPreferredLocker() { return preferredLocker; }
     public void setPreferredLocker(String preferredLocker) { this.preferredLocker = LockerUtils.normalizeOptional(preferredLocker); }
+    public AppUser getOwner() { return owner; }
+    public void setOwner(AppUser owner) {
+        this.owner = owner;
+        this.ownerId = owner != null ? owner.getId() : null;
+        this.updatedAt = Instant.now();
+    }
+    public Long getOwnerId() {
+        return ownerId != null ? ownerId : (owner != null ? owner.getId() : null);
+    }
     public List<Membership> getMemberships() { return memberships; }
     public void setMemberships(List<Membership> memberships) { this.memberships = memberships; }
 

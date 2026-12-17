@@ -2,7 +2,9 @@ package app;
 
 import app.domain.repository.ClientRepository;
 import app.domain.repository.MembershipRepository;
+import app.domain.repository.UserRepository;
 import app.domain.repository.VisitRepository;
+import app.domain.service.UserService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +18,8 @@ import java.time.LocalDate;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -34,15 +38,24 @@ public class WebApiIntegrationTest {
     private MembershipRepository membershipRepository;
     @Autowired
     private VisitRepository visitRepository;
+    @Autowired
+    private UserRepository userRepository;
+    @Autowired
+    private UserService userService;
 
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
-        mockMvc = MockMvcBuilders.webAppContextSetup(context).build();
         visitRepository.deleteAllInBatch();
         membershipRepository.deleteAllInBatch();
         clientRepository.deleteAllInBatch();
+        userRepository.deleteAllInBatch();
+        userService.ensureAdminUser("admin", "admin123");
+        mockMvc = MockMvcBuilders.webAppContextSetup(context)
+                .apply(springSecurity())
+                .defaultRequest(get("/").with(httpBasic("admin", "admin123")))
+                .build();
     }
 
     @Test
@@ -200,7 +213,7 @@ public class WebApiIntegrationTest {
 
         mockMvc.perform(post("/api/memberships/" + mId + "/transfer")
                         .param("targetClientId", String.valueOf(c2)))
-                .andExpect(status().isUnprocessableEntity());
+                .andExpect(status().isUnprocessableContent());
 
         mockMvc.perform(put("/api/memberships/" + mId)
                         .contentType(MediaType.APPLICATION_JSON)

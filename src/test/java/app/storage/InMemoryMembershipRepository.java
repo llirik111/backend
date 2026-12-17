@@ -57,9 +57,17 @@ public class InMemoryMembershipRepository {
     }
 
     public List<Membership> findByFilter(Long clientId, MembershipType type, MembershipStatus status) {
+        return findByFilter(null, clientId, type, status);
+    }
+
+    public List<Membership> findByFilter(Long ownerId, Long clientId, MembershipType type, MembershipStatus status) {
         LocalDate today = LocalDate.now();
         return memberships.values().stream()
                 .filter(m -> {
+                    if (ownerId != null) {
+                        Long mOwnerId = m.getClient() != null ? m.getClient().getOwnerId() : null;
+                        if (!ownerId.equals(mOwnerId)) return false;
+                    }
                     if (clientId != null && !clientId.equals(m.getClientId())) return false;
                     if (type != null && m.getType() != type) return false;
                     if (status != null && m.getEffectiveStatus(today) != status) return false;

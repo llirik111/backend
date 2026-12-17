@@ -19,12 +19,15 @@ public class ClientRepositoryImpl implements ClientRepositoryCustom {
     private EntityManager entityManager;
 
     @Override
-    public List<Client> findByFilter(String query, ClientStatus status) {
+    public List<Client> findByFilter(Long ownerId, String query, ClientStatus status) {
         CriteriaBuilder cb = entityManager.getCriteriaBuilder();
         CriteriaQuery<Client> cq = cb.createQuery(Client.class);
         Root<Client> root = cq.from(Client.class);
 
         List<Predicate> predicates = new ArrayList<>();
+        if (ownerId != null) {
+            predicates.add(cb.equal(root.get("ownerId"), ownerId));
+        }
         if (status != null) {
             predicates.add(cb.equal(root.get("status"), status));
         }

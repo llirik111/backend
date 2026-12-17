@@ -4,13 +4,17 @@ import app.domain.exception.BusinessRuleException;
 import app.domain.exception.ConflictException;
 import app.domain.exception.NotFoundException;
 import app.domain.exception.ValidationException;
+import app.domain.model.Actor;
 import app.domain.model.Client;
 import app.domain.model.ClientStatus;
+import app.domain.model.GymStats;
 import app.domain.model.LockerUtils;
 import app.domain.model.Membership;
 import app.domain.model.Visit;
 import app.domain.model.VisitStatus;
+import app.domain.repository.ClientRepository;
 import app.domain.repository.MembershipRepository;
+import app.domain.repository.UserRepository;
 import app.domain.repository.VisitRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,14 +27,29 @@ import java.util.Set;
 
 @Service
 public class GymOperationService {
+    private static final int TOTAL_LOCKERS = 100;
+
     private final MembershipRepository membershipRepository;
     private final VisitRepository visitRepository;
+    private final ClientRepository clientRepository;
+    private final UserRepository userRepository;
     private final ClientService clientService;
+    private final CurrentActorProvider actorProvider;
 
-    public GymOperationService(MembershipRepository membershipRepository, VisitRepository visitRepository, ClientService clientService) {
+    public GymOperationService(
+            MembershipRepository membershipRepository,
+            VisitRepository visitRepository,
+            ClientRepository clientRepository,
+            UserRepository userRepository,
+            ClientService clientService,
+            CurrentActorProvider actorProvider
+    ) {
         this.membershipRepository = membershipRepository;
         this.visitRepository = visitRepository;
+        this.clientRepository = clientRepository;
+        this.userRepository = userRepository;
         this.clientService = clientService;
+        this.actorProvider = actorProvider;
     }
 
     @Transactional
@@ -54,6 +73,7 @@ public class GymOperationService {
         String lockerToUse = (preferredLocker != null && !preferredLocker.trim().isEmpty())
                 ? preferredLocker.trim()
                 : client.getPreferredLocker();
+        visitRepository.acquireLockerAllocationLock();
         String assignedLocker = allocateLocker(lockerToUse);
 
         Visit visit = Visit.start(client, membership, time, assignedLocker);
@@ -62,7 +82,12 @@ public class GymOperationService {
 
     @Transactional
     public Visit checkOut(Long visitId, LocalDateTime exitTime) {
+        Actor actor = clientService.resolveActiveActor();
         if (visitId == null) throw new ValidationException("Visit id must not be null");
+        Long clientId = visitRepository.findClientIdById(visitId)
+                .orElseThrow(() -> new NotFoundException("Visit not found with id: " + visitId));
+        Client client = clientService.getClientForUpdateUnchecked(clientId);
+        actor.requireOwnerOrAdmin(client.getOwnerId());
         Visit lockedVisit = visitRepository.findByIdForUpdate(visitId)
                 .orElseThrow(() -> new NotFoundException("Visit not found with id: " + visitId));
         LocalDateTime time = exitTime != null ? exitTime : LocalDateTime.now();
@@ -94,15 +119,50 @@ public class GymOperationService {
         return membershipRepository.saveAndFlush(membership);
     }
 
+    @Transactional
+    public int forceCheckoutActiveVisits(LocalDateTime exitTime) {
+        clientService.resolveActiveActor().requireAdmin();
+        for (Long clientId : visitRepository.findActiveClientIds()) {
+            clientService.getClientForUpdateUnchecked(clientId);
+        }
+        List<Visit> activeVisits = visitRepository.findAllActiveForUpdate();
+        for (Visit visit : activeVisits) {
+            if (exitTime != null) {
+                visit.complete(exitTime);
+            } else {
+                LocalDateTime now = LocalDateTime.now();
+                visit.complete(now.isBefore(visit.getEntryTime()) ? visit.getEntryTime() : now);
+            }
+        }
+        if (!activeVisits.isEmpty()) {
+            visitRepository.saveAllAndFlush(activeVisits);
+        }
+        return activeVisits.size();
+    }
+
+    @Transactional(readOnly = true)
+    public GymStats getStats() {
+        clientService.resolveActiveActor().requireAdmin();
+        long totalUsers = userRepository.count();
+        long totalClients = clientRepository.count();
+        long activeVisits = visitRepository.countActiveVisits();
+        int occupiedLockers = visitRepository.findActiveLockers().size();
+        int availableLockers = Math.max(0, TOTAL_LOCKERS - occupiedLockers);
+        return new GymStats(totalUsers, totalClients, activeVisits, occupiedLockers, availableLockers);
+    }
+
     private LockedMembership lockMembershipWithOwner(Long membershipId) {
+        Actor actor = clientService.resolveActiveActor();
         Long clientId = membershipRepository.findClientIdById(membershipId)
                 .orElseThrow(() -> new NotFoundException("Membership not found with id: " + membershipId));
-        Client client = clientService.getClientForUpdate(clientId);
+        Client client = clientService.getClientForUpdateUnchecked(clientId);
+        actor.requireOwnerOrAdmin(client.getOwnerId());
         Membership membership = membershipRepository.findByIdForUpdate(membershipId)
                 .orElseThrow(() -> new NotFoundException("Membership not found with id: " + membershipId));
         if (!clientId.equals(membership.getClientId())) {
             throw new ConflictException("Membership ownership changed concurrently, please retry");
         }
+        membership.setClient(client);
         return new LockedMembership(client, membership);
     }
 
@@ -111,14 +171,25 @@ public class GymOperationService {
 
     @Transactional(readOnly = true)
     public Visit getVisit(Long id) {
+        Actor actor = clientService.resolveActiveActor();
         if (id == null) throw new ValidationException("Visit id must not be null");
-        return visitRepository.findWithDetailsById(id)
+        Visit visit = visitRepository.findWithDetailsById(id)
                 .orElseThrow(() -> new NotFoundException("Visit not found with id: " + id));
+        actor.requireOwnerOrAdmin(visit.getClient().getOwnerId());
+        return visit;
     }
 
     @Transactional(readOnly = true)
     public List<Visit> listVisits(Long clientId, VisitStatus status) {
-        return visitRepository.findByFilter(clientId, status);
+        Actor actor = clientService.resolveActiveActor();
+        if (actor.isAdmin()) {
+            return visitRepository.findByFilter(null, clientId, status);
+        }
+        if (clientId != null) {
+            Client client = clientService.getClient(clientId);
+            return visitRepository.findByFilter(actor.userId(), client.getId(), status);
+        }
+        return visitRepository.findByFilter(actor.userId(), null, status);
     }
 
     private String allocateLocker(String preferredLocker) {
