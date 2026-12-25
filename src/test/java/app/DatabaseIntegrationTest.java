@@ -44,6 +44,7 @@ import java.sql.Statement;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -133,7 +134,7 @@ public class DatabaseIntegrationTest {
     void testCannotDeleteClientWithFrozenMembership() {
         Client client = clientService.createClient("Frozen Owner", "+79991110001", "frozen@test.com", LocalDate.of(1992, 3, 15));
         Membership m = membershipService.createMembership(client.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(2000));
-        gymOperationService.freezeMembership(m.getId(), 7, LocalDate.now());
+        gymOperationService.freezeMembership(m.getId(), 7);
 
         assertThrows(ConflictException.class, () -> clientService.deleteClient(client.getId()));
         assertTrue(clientRepository.existsById(client.getId()));
@@ -144,9 +145,8 @@ public class DatabaseIntegrationTest {
     void testDeleteMembershipPreservesVisitHistory() {
         Client client = clientService.createClient("Visitor", "+79991110002", "visitor@test.com", LocalDate.of(1994, 7, 22));
         Membership m = membershipService.createMembership(client.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(2000));
-        LocalDateTime entryTime = LocalDate.now().atTime(10, 0);
-        Visit v = gymOperationService.checkIn(m.getId(), entryTime, "L-101");
-        gymOperationService.checkOut(v.getId(), entryTime.plusHours(1));
+        Visit v = gymOperationService.checkIn(m.getId(), "L-101");
+        gymOperationService.checkOut(v.getId());
 
         assertThrows(ConflictException.class, () -> membershipService.deleteMembership(m.getId()));
         assertThrows(ConflictException.class, () -> clientService.deleteClient(client.getId()));
@@ -161,12 +161,12 @@ public class DatabaseIntegrationTest {
         Membership m1 = membershipService.createMembership(c1.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(2000));
         Membership m2 = membershipService.createMembership(c2.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(2000));
 
-        Visit v1 = gymOperationService.checkIn(m1.getId(), LocalDateTime.now(), "L-101");
+        Visit v1 = gymOperationService.checkIn(m1.getId(), "L-101");
         assertEquals("L-101", v1.getLockerNumber());
 
-        assertThrows(ConflictException.class, () -> gymOperationService.checkIn(m2.getId(), LocalDateTime.now(), "L-101"));
-        assertThrows(ValidationException.class, () -> gymOperationService.checkIn(m2.getId(), LocalDateTime.now(), "L-0101"));
-        assertThrows(ValidationException.class, () -> gymOperationService.checkIn(m2.getId(), LocalDateTime.now(), "L-+101"));
+        assertThrows(ConflictException.class, () -> gymOperationService.checkIn(m2.getId(), "L-101"));
+        assertThrows(ValidationException.class, () -> gymOperationService.checkIn(m2.getId(), "L-0101"));
+        assertThrows(ValidationException.class, () -> gymOperationService.checkIn(m2.getId(), "L-+101"));
 
         Visit duplicateRaw = Visit.start(c2, m2, LocalDateTime.now(), "L-101");
         assertThrows(DataIntegrityViolationException.class, () -> visitRepository.saveAndFlush(duplicateRaw));
@@ -176,25 +176,25 @@ public class DatabaseIntegrationTest {
     void testMultiEntityCheckInSuccessAndAtomicRollbackOnLockerConflict() {
         Client lockerHolder = clientService.createClient("Holder", "+79993330001", "holder@test.com", LocalDate.of(1995, 8, 12));
         Membership holderMembership = membershipService.createMembership(lockerHolder.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(2000));
-        gymOperationService.checkIn(holderMembership.getId(), LocalDateTime.now(), "L-110");
+        gymOperationService.checkIn(holderMembership.getId(), "L-110");
 
         Client gymGoer = clientService.createClient("Gym Goer", "+79993330002", "goer@test.com", LocalDate.of(1995, 8, 12), "L-110");
         Membership vbMembership = membershipService.createMembership(gymGoer.getId(), MembershipType.VISIT_BASED, LocalDate.now(), 30, 1, BigDecimal.valueOf(1500));
 
-        assertThrows(ConflictException.class, () -> gymOperationService.checkIn(vbMembership.getId(), LocalDateTime.now(), null));
+        assertThrows(ConflictException.class, () -> gymOperationService.checkIn(vbMembership.getId(), null));
         Membership afterRollback = membershipRepository.findById(vbMembership.getId()).orElseThrow();
         assertEquals(1, afterRollback.getRemainingVisits());
         assertEquals(MembershipStatus.ACTIVE, afterRollback.getStatus());
         assertTrue(visitRepository.findByClientId(gymGoer.getId()).isEmpty());
 
-        Visit visit = gymOperationService.checkIn(vbMembership.getId(), LocalDateTime.now(), "L-111");
+        Visit visit = gymOperationService.checkIn(vbMembership.getId(), "L-111");
         assertEquals("L-111", visit.getLockerNumber());
         assertEquals("L-111", visit.getActiveLocker());
         Membership updated = membershipRepository.findById(vbMembership.getId()).orElseThrow();
         assertEquals(0, updated.getRemainingVisits());
         assertEquals(MembershipStatus.EXPIRED, updated.getStatus());
 
-        Visit completed = gymOperationService.checkOut(visit.getId(), LocalDateTime.now().plusHours(1));
+        Visit completed = gymOperationService.checkOut(visit.getId());
         assertEquals(VisitStatus.COMPLETED, completed.getStatus());
         assertNull(completed.getActiveLocker());
         assertNull(completed.getActiveClientId());
@@ -209,7 +209,7 @@ public class DatabaseIntegrationTest {
                 .when(visitRepository).saveAndFlush(any(Visit.class));
         try {
             assertThrows(DataIntegrityViolationException.class,
-                    () -> gymOperationService.checkIn(membership.getId(), LocalDateTime.now(), null));
+                    () -> gymOperationService.checkIn(membership.getId(), null));
         } finally {
             reset(visitRepository);
         }
@@ -240,8 +240,8 @@ public class DatabaseIntegrationTest {
         authenticateInCurrentThread(regularUser);
         for (int i = 1; i <= 15; i++) {
             Client c = clientService.createClient("Owned " + i, "+7999700" + String.format("%04d", i), "owned" + i + "@test.com", LocalDate.of(1994, 1, 1));
-            membershipService.createMembership(c.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(2500));
-            membershipService.createMembership(c.getId(), MembershipType.DAYTIME, LocalDate.now(), 30, null, BigDecimal.valueOf(1800));
+            membershipService.createMembership(c.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, null);
+            membershipService.createMembership(c.getId(), MembershipType.DAYTIME, LocalDate.now(), 30, null, null);
         }
         authenticateInCurrentThread(adminUser);
         clientService.seed(10, 2);
@@ -257,21 +257,36 @@ public class DatabaseIntegrationTest {
     }
 
     @Test
-    void testLockerAutoAllocationAvoidsPerLockerQueries() {
+    void testLockerAutoAllocationAndBulkForceCheckoutAvoidPerClientQueries() {
         for (int i = 1; i <= 30; i++) {
             Client c = clientService.createClient("Auto " + i, "+79995550" + String.format("%03d", i), "auto" + i + "@test.com", LocalDate.of(1990, 1, 1));
             Membership m = membershipService.createMembership(c.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(2000));
-            gymOperationService.checkIn(m.getId(), LocalDateTime.now(), null);
+            gymOperationService.checkIn(m.getId(), null);
         }
         Client extra = clientService.createClient("Extra", "+79995559999", "extra@test.com", LocalDate.of(1990, 1, 1));
         Membership extraM = membershipService.createMembership(extra.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(2000));
 
         statistics.clear();
-        Visit assigned = gymOperationService.checkIn(extraM.getId(), LocalDateTime.now(), null);
-        long queryCount = statistics.getPrepareStatementCount();
+        Visit assigned = gymOperationService.checkIn(extraM.getId(), null);
+        long checkInQueries = statistics.getPrepareStatementCount();
 
         assertEquals("L-131", assigned.getLockerNumber());
-        assertTrue(queryCount <= 8L, "Expected constant SQL query count for locker allocation, got: " + queryCount);
+        assertTrue(checkInQueries <= 8L, "Expected constant SQL query count for locker allocation, got: " + checkInQueries);
+
+        statistics.clear();
+        Map<String, Object> stats = gymOperationService.getStats();
+        long statsQueries = statistics.getPrepareStatementCount();
+        assertEquals(31L, stats.get("activeVisits"));
+        assertEquals(31, stats.get("occupiedLockers"));
+        assertEquals(69, stats.get("availableLockers"));
+        assertTrue(statsQueries <= 4L, "Expected single snapshot stats queries, got: " + statsQueries);
+
+        statistics.clear();
+        int closed = gymOperationService.forceCheckoutActiveVisits();
+        long forceCheckoutLoadingQueries = statistics.getQueryExecutionCount();
+        assertEquals(31, closed);
+        assertTrue(forceCheckoutLoadingQueries <= 3L, "Expected bulk client and visit lock without N+1 queries, got: " + forceCheckoutLoadingQueries);
+        assertEquals(0L, gymOperationService.getStats().get("activeVisits"));
     }
 
     @Test
@@ -339,7 +354,7 @@ public class DatabaseIntegrationTest {
         AppUser owner = userService.register("concurrent_owner", "pass12345");
         authenticateInCurrentThread(owner);
         Client client = clientService.createClient("Concurrent User", "+79998880001", "concurrent@test.com", LocalDate.of(1991, 6, 15));
-        Membership membership = membershipService.createMembership(client.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(3000));
+        Membership membership = membershipService.createMembership(client.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, null);
 
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch ready = new CountDownLatch(2);
@@ -352,7 +367,7 @@ public class DatabaseIntegrationTest {
             ready.countDown();
             start.await(5, TimeUnit.SECONDS);
             try {
-                gymOperationService.checkIn(membership.getId(), LocalDateTime.now(), null);
+                gymOperationService.checkIn(membership.getId(), null);
                 successes.incrementAndGet();
             } catch (BusinessRuleException | ConflictException ex) {
                 domainRejections.incrementAndGet();
@@ -367,7 +382,7 @@ public class DatabaseIntegrationTest {
             ready.countDown();
             start.await(5, TimeUnit.SECONDS);
             try {
-                gymOperationService.freezeMembership(membership.getId(), 5, LocalDate.now());
+                gymOperationService.freezeMembership(membership.getId(), 5);
                 successes.incrementAndGet();
             } catch (BusinessRuleException | ConflictException ex) {
                 domainRejections.incrementAndGet();

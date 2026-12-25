@@ -2,6 +2,7 @@ package app.domain.service;
 
 import app.domain.exception.BusinessRuleException;
 import app.domain.exception.ConflictException;
+import app.domain.exception.ForbiddenException;
 import app.domain.exception.NotFoundException;
 import app.domain.exception.ValidationException;
 import app.domain.model.Actor;
@@ -19,6 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -28,36 +30,59 @@ public class MembershipService {
     private final VisitRepository visitRepository;
     private final ClientService clientService;
     private final Actor.Provider actorProvider;
+    private final Clock clock;
 
     public MembershipService(
             MembershipRepository membershipRepository,
             VisitRepository visitRepository,
             ClientService clientService,
-            Actor.Provider actorProvider
+            Actor.Provider actorProvider,
+            Clock clock
     ) {
         this.membershipRepository = membershipRepository;
         this.visitRepository = visitRepository;
         this.clientService = clientService;
         this.actorProvider = actorProvider;
+        this.clock = clock;
     }
 
     @Transactional
     public Membership createMembership(Long clientId, MembershipType type, LocalDate startDate, int durationDays, Integer totalVisits, BigDecimal price) {
         if (clientId == null) throw new ValidationException("Client id must not be null");
         if (type == null) throw new ValidationException("Membership type must not be null");
-        Client client = clientService.getClientForUpdate(clientId);
+        Actor actor = clientService.resolveActiveActor();
+        Client client = clientService.getClientForUpdateUnchecked(clientId);
+        actor.requireOwnerOrAdmin(client.getOwnerId());
+
+        LocalDate today = LocalDate.now(clock);
+        LocalDate effectiveStart = startDate != null ? startDate : today;
+        BigDecimal effectivePrice;
+        if (!actor.isAdmin()) {
+            if (price != null) {
+                throw new ForbiddenException("Only administrator can specify custom membership price");
+            }
+            if (effectiveStart.isBefore(today)) {
+                throw new ValidationException("Start date cannot be in the past");
+            }
+            effectivePrice = Membership.calculateStandardPrice(type, durationDays, totalVisits);
+        } else {
+            effectivePrice = price != null
+                    ? price
+                    : Membership.calculateStandardPrice(type, durationDays, totalVisits);
+        }
+
         if (client.getStatus() == ClientStatus.BLOCKED) {
             throw new BusinessRuleException("Cannot issue membership to a blocked client");
         }
         Membership membership = switch (type) {
-            case UNLIMITED -> UnlimitedMembership.create(client, startDate, durationDays, price);
+            case UNLIMITED -> UnlimitedMembership.create(client, effectiveStart, durationDays, effectivePrice);
             case VISIT_BASED -> {
-                if (totalVisits == null || totalVisits <= 0) {
-                    throw new ValidationException("Total visits must be specified and positive for visit-based membership");
+                if (totalVisits == null || totalVisits <= 0 || totalVisits > Membership.MAX_TOTAL_VISITS) {
+                    throw new ValidationException("Total visits must be between 1 and " + Membership.MAX_TOTAL_VISITS);
                 }
-                yield VisitBasedMembership.create(client, startDate, durationDays, totalVisits, price);
+                yield VisitBasedMembership.create(client, effectiveStart, durationDays, totalVisits, effectivePrice);
             }
-            case DAYTIME -> DaytimeMembership.create(client, startDate, durationDays, price);
+            case DAYTIME -> DaytimeMembership.create(client, effectiveStart, durationDays, effectivePrice);
         };
         return membershipRepository.saveAndFlush(membership);
     }
@@ -77,7 +102,7 @@ public class MembershipService {
         Actor actor = clientService.resolveActiveActor();
         actor.requireAdmin();
         LockedMembershipContext ctx = lockClientAndMembership(id);
-        ctx.membership().update(endDate, price);
+        ctx.membership().update(endDate, price, LocalDate.now(clock));
         return membershipRepository.saveAndFlush(ctx.membership());
     }
 
@@ -105,7 +130,7 @@ public class MembershipService {
         if (visitRepository.existsActiveByMembershipId(membership.getId())) {
             throw new ConflictException("Cannot cancel membership while a visit is in progress");
         }
-        membership.cancel();
+        membership.cancel(LocalDate.now(clock));
         return membershipRepository.saveAndFlush(membership);
     }
 
@@ -134,7 +159,7 @@ public class MembershipService {
         if (!sourceClientId.equals(membership.getClientId())) {
             throw new ConflictException("Membership ownership changed concurrently, please retry");
         }
-        if (membership.getStatus() == MembershipStatus.CANCELLED || membership.isExpiredOn(LocalDate.now())) {
+        if (membership.getStatus() == MembershipStatus.CANCELLED || membership.isExpiredOn(LocalDate.now(clock))) {
             throw new BusinessRuleException("Cannot transfer cancelled or expired membership");
         }
         if (visitRepository.existsActiveByMembershipId(membershipId)) {
@@ -150,14 +175,15 @@ public class MembershipService {
     @Transactional(readOnly = true)
     public List<Membership> listMemberships(Long clientId, MembershipType type, MembershipStatus status) {
         Actor actor = clientService.resolveActiveActor();
+        LocalDate today = LocalDate.now(clock);
         if (actor.isAdmin()) {
-            return membershipRepository.findByFilter(null, clientId, type, status);
+            return membershipRepository.findByFilter(null, clientId, type, status, today);
         }
         if (clientId != null) {
             Client client = clientService.getClient(clientId);
-            return membershipRepository.findByFilter(actor.userId(), client.getId(), type, status);
+            return membershipRepository.findByFilter(actor.userId(), client.getId(), type, status, today);
         }
-        return membershipRepository.findByFilter(actor.userId(), null, type, status);
+        return membershipRepository.findByFilter(actor.userId(), null, type, status, today);
     }
 
     private LockedMembershipContext lockClientAndMembership(Long membershipId) {

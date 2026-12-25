@@ -9,6 +9,8 @@ public interface VisitRepositoryCustom {
 
     void acquireLockerAllocationLock();
 
+    long[] countActiveVisitsAndOccupiedLockers();
+
     List<Visit> findByFilter(Long ownerId, Long clientId, VisitStatus status);
 
     default List<Visit> findByFilter(Long clientId, VisitStatus status) {

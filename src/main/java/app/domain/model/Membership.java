@@ -29,7 +29,12 @@ import java.time.LocalDateTime;
 @DiscriminatorColumn(name = "type", discriminatorType = DiscriminatorType.STRING)
 public abstract class Membership {
 
-    public static final int MAX_DURATION_DAYS = 3650;
+    public static final int MAX_DURATION_DAYS = 365;
+    public static final int MAX_TOTAL_VISITS = 100;
+    public static final int MAX_FREEZE_DAYS = 30;
+    public static final BigDecimal UNLIMITED_DAILY_RATE = new BigDecimal("150.00");
+    public static final BigDecimal DAYTIME_DAILY_RATE = new BigDecimal("100.00");
+    public static final BigDecimal SINGLE_VISIT_RATE = new BigDecimal("500.00");
     public static final BigDecimal MAX_PRICE = new BigDecimal("99999999.99");
 
     @Id
@@ -104,10 +109,25 @@ public abstract class Membership {
 
     public abstract void validateCheckIn(LocalDateTime visitTime);
     public abstract void applyCheckIn(LocalDateTime visitTime);
-    public abstract void freeze(int days, LocalDate requestDate);
-    public abstract void unfreeze(LocalDate requestDate);
+    public abstract void freeze(int days, LocalDate currentDate);
+    public abstract void unfreeze(LocalDate currentDate);
     public abstract Integer getTotalVisits();
     public abstract Integer getRemainingVisits();
+
+    public static BigDecimal calculateStandardPrice(MembershipType type, int durationDays, Integer totalVisits) {
+        if (type == null) throw new ValidationException("Membership type must not be null");
+        validateDurationDays(durationDays);
+        return switch (type) {
+            case UNLIMITED -> UNLIMITED_DAILY_RATE.multiply(BigDecimal.valueOf(durationDays));
+            case DAYTIME -> DAYTIME_DAILY_RATE.multiply(BigDecimal.valueOf(durationDays));
+            case VISIT_BASED -> {
+                if (totalVisits == null || totalVisits <= 0 || totalVisits > MAX_TOTAL_VISITS) {
+                    throw new ValidationException("Total visits must be between 1 and " + MAX_TOTAL_VISITS);
+                }
+                yield SINGLE_VISIT_RATE.multiply(BigDecimal.valueOf(totalVisits));
+            }
+        };
+    }
 
     protected static void validateDurationDays(int durationDays) {
         if (durationDays <= 0 || durationDays > MAX_DURATION_DAYS) {
@@ -124,8 +144,7 @@ public abstract class Membership {
         return price;
     }
 
-    public void update(LocalDate newEndDate, BigDecimal newPrice) {
-        LocalDate today = LocalDate.now();
+    public void update(LocalDate newEndDate, BigDecimal newPrice, LocalDate today) {
         if (this.status == MembershipStatus.CANCELLED || isExpiredOn(today)) {
             throw new ConflictException("Cannot modify cancelled or expired membership");
         }
@@ -133,16 +152,16 @@ public abstract class Membership {
             throw new ValidationException("At least endDate or price must be provided");
         }
         if (newEndDate != null) {
+            if (this.status == MembershipStatus.FROZEN) {
+                throw new ConflictException("Cannot change end date while membership is frozen; unfreeze it first");
+            }
             if (newEndDate.isBefore(this.startDate)) {
                 throw new ValidationException("End date cannot be before start date");
             }
             if (newEndDate.isBefore(today)) {
                 throw new ValidationException("End date cannot be in the past");
             }
-            if (this.status == MembershipStatus.FROZEN && this.freezeStartDate != null && newEndDate.isBefore(this.freezeStartDate)) {
-                throw new ValidationException("End date cannot be before freeze start date");
-            }
-            if (newEndDate.isAfter(this.startDate.plusDays(MAX_DURATION_DAYS + 30L))) {
+            if (newEndDate.isAfter(this.startDate.plusDays(MAX_DURATION_DAYS + MAX_FREEZE_DAYS - 1L))) {
                 throw new ValidationException("End date exceeds maximum allowed membership duration");
             }
         }
@@ -162,10 +181,12 @@ public abstract class Membership {
         return isExpiredOn(date) ? MembershipStatus.EXPIRED : this.status;
     }
 
-    public void cancel() {
+    public void cancel(LocalDate today) {
         if (this.status == MembershipStatus.CANCELLED) throw new ConflictException("Membership is already cancelled");
-        if (isExpiredOn(LocalDate.now())) throw new ConflictException("Cannot cancel an expired membership");
+        if (isExpiredOn(today)) throw new ConflictException("Cannot cancel an expired membership");
         this.status = MembershipStatus.CANCELLED;
+        this.freezeStartDate = null;
+        this.plannedFreezeDays = 0;
     }
 
     public Long getId() { return id; }

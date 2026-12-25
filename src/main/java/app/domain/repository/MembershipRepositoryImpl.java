@@ -24,7 +24,7 @@ public class MembershipRepositoryImpl implements MembershipRepositoryCustom {
     private EntityManager entityManager;
 
     @Override
-    public List<Membership> findByFilter(Long ownerId, Long clientId, MembershipType type, MembershipStatus status) {
+    public List<Membership> findByFilter(Long ownerId, Long clientId, MembershipType type, MembershipStatus status, LocalDate referenceDate) {
         CriteriaBuilder cb = entityManager.getCriteriaBuilder();
         CriteriaQuery<Membership> cq = cb.createQuery(Membership.class);
         Root<Membership> root = cq.from(Membership.class);
@@ -46,7 +46,7 @@ public class MembershipRepositoryImpl implements MembershipRepositoryCustom {
             predicates.add(cb.equal(root.type(), targetClass));
         }
         if (status != null) {
-            LocalDate today = LocalDate.now();
+            LocalDate today = referenceDate != null ? referenceDate : LocalDate.now();
             Predicate statusPredicate = switch (status) {
                 case EXPIRED -> cb.or(
                         cb.equal(root.get("status"), MembershipStatus.EXPIRED),

@@ -57,11 +57,15 @@ public class InMemoryMembershipRepository {
     }
 
     public List<Membership> findByFilter(Long clientId, MembershipType type, MembershipStatus status) {
-        return findByFilter(null, clientId, type, status);
+        return findByFilter(null, clientId, type, status, LocalDate.now());
     }
 
     public List<Membership> findByFilter(Long ownerId, Long clientId, MembershipType type, MembershipStatus status) {
-        LocalDate today = LocalDate.now();
+        return findByFilter(ownerId, clientId, type, status, LocalDate.now());
+    }
+
+    public List<Membership> findByFilter(Long ownerId, Long clientId, MembershipType type, MembershipStatus status, LocalDate referenceDate) {
+        LocalDate today = referenceDate != null ? referenceDate : LocalDate.now();
         return memberships.values().stream()
                 .filter(m -> {
                     if (ownerId != null) {

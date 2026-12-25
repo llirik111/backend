@@ -16,8 +16,10 @@ import app.domain.repository.MembershipRepository;
 import app.domain.repository.UserRepository;
 import app.domain.repository.VisitRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashSet;
@@ -36,6 +38,7 @@ public class GymOperationService {
     private final UserRepository userRepository;
     private final ClientService clientService;
     private final Actor.Provider actorProvider;
+    private final Clock clock;
 
     public GymOperationService(
             MembershipRepository membershipRepository,
@@ -43,7 +46,8 @@ public class GymOperationService {
             ClientRepository clientRepository,
             UserRepository userRepository,
             ClientService clientService,
-            Actor.Provider actorProvider
+            Actor.Provider actorProvider,
+            Clock clock
     ) {
         this.membershipRepository = membershipRepository;
         this.visitRepository = visitRepository;
@@ -51,12 +55,13 @@ public class GymOperationService {
         this.userRepository = userRepository;
         this.clientService = clientService;
         this.actorProvider = actorProvider;
+        this.clock = clock;
     }
 
     @Transactional
-    public Visit checkIn(Long membershipId, LocalDateTime visitTime, String preferredLocker) {
+    public Visit checkIn(Long membershipId, String preferredLocker) {
         if (membershipId == null) throw new ValidationException("Membership id must not be null");
-        LocalDateTime time = visitTime != null ? visitTime : LocalDateTime.now();
+        LocalDateTime time = LocalDateTime.now(clock);
         LockedMembership locked = lockMembershipWithOwner(membershipId);
         Client client = locked.client();
         Membership membership = locked.membership();
@@ -82,7 +87,7 @@ public class GymOperationService {
     }
 
     @Transactional
-    public Visit checkOut(Long visitId, LocalDateTime exitTime) {
+    public Visit checkOut(Long visitId) {
         Actor actor = clientService.resolveActiveActor();
         if (visitId == null) throw new ValidationException("Visit id must not be null");
         Long clientId = visitRepository.findClientIdById(visitId)
@@ -91,49 +96,49 @@ public class GymOperationService {
         actor.requireOwnerOrAdmin(client.getOwnerId());
         Visit lockedVisit = visitRepository.findByIdForUpdate(visitId)
                 .orElseThrow(() -> new NotFoundException("Visit not found with id: " + visitId));
-        LocalDateTime time = exitTime != null ? exitTime : LocalDateTime.now();
-        lockedVisit.complete(time);
+        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDateTime exitTime = now.isBefore(lockedVisit.getEntryTime()) ? lockedVisit.getEntryTime() : now;
+        lockedVisit.complete(exitTime);
         visitRepository.saveAndFlush(lockedVisit);
         return visitRepository.findWithDetailsById(lockedVisit.getId()).orElse(lockedVisit);
     }
 
     @Transactional
-    public Membership freezeMembership(Long membershipId, int days, LocalDate requestDate) {
+    public Membership freezeMembership(Long membershipId, int days) {
         if (membershipId == null) throw new ValidationException("Membership id must not be null");
         LockedMembership locked = lockMembershipWithOwner(membershipId);
         Membership membership = locked.membership();
         if (visitRepository.existsActiveByClientId(membership.getClientId())) {
             throw new ConflictException("Cannot freeze membership while client is currently inside the gym");
         }
-        LocalDate date = requestDate != null ? requestDate : LocalDate.now();
-        membership.freeze(days, date);
+        LocalDate today = LocalDate.now(clock);
+        if (visitRepository.existsByMembershipIdInPeriod(membership.getId(), today.atStartOfDay(), today.plusDays(1).atStartOfDay())) {
+            throw new ConflictException("Cannot freeze membership on a day when it was already used");
+        }
+        membership.freeze(days, today);
         return membershipRepository.saveAndFlush(membership);
     }
 
     @Transactional
-    public Membership unfreezeMembership(Long membershipId, LocalDate requestDate) {
+    public Membership unfreezeMembership(Long membershipId) {
         if (membershipId == null) throw new ValidationException("Membership id must not be null");
         LockedMembership locked = lockMembershipWithOwner(membershipId);
         Membership membership = locked.membership();
-        LocalDate date = requestDate != null ? requestDate : LocalDate.now();
-        membership.unfreeze(date);
+        membership.unfreeze(LocalDate.now(clock));
         return membershipRepository.saveAndFlush(membership);
     }
 
     @Transactional
-    public int forceCheckoutActiveVisits(LocalDateTime exitTime) {
+    public int forceCheckoutActiveVisits() {
         clientService.resolveActiveActor().requireAdmin();
-        for (Long clientId : visitRepository.findActiveClientIds()) {
-            clientService.getClientForUpdateUnchecked(clientId);
+        List<Client> lockedClients = clientRepository.lockClientsWithActiveVisits();
+        if (lockedClients.isEmpty()) {
+            return 0;
         }
-        List<Visit> activeVisits = visitRepository.findAllActiveForUpdate();
+        List<Visit> activeVisits = visitRepository.findActiveByClientsForUpdate(lockedClients);
+        LocalDateTime now = LocalDateTime.now(clock);
         for (Visit visit : activeVisits) {
-            if (exitTime != null) {
-                visit.complete(exitTime);
-            } else {
-                LocalDateTime now = LocalDateTime.now();
-                visit.complete(now.isBefore(visit.getEntryTime()) ? visit.getEntryTime() : now);
-            }
+            visit.complete(now.isBefore(visit.getEntryTime()) ? visit.getEntryTime() : now);
         }
         if (!activeVisits.isEmpty()) {
             visitRepository.saveAllAndFlush(activeVisits);
@@ -141,14 +146,16 @@ public class GymOperationService {
         return activeVisits.size();
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Map<String, Object> getStats() {
         clientService.resolveActiveActor().requireAdmin();
-        int occupiedLockers = visitRepository.findActiveLockers().size();
+        long[] visitCounts = visitRepository.countActiveVisitsAndOccupiedLockers();
+        long activeVisits = visitCounts[0];
+        int occupiedLockers = (int) visitCounts[1];
         Map<String, Object> stats = new LinkedHashMap<>();
         stats.put("totalUsers", userRepository.count());
         stats.put("totalClients", clientRepository.count());
-        stats.put("activeVisits", visitRepository.countActiveVisits());
+        stats.put("activeVisits", activeVisits);
         stats.put("occupiedLockers", occupiedLockers);
         stats.put("availableLockers", Math.max(0, TOTAL_LOCKERS - occupiedLockers));
         return stats;

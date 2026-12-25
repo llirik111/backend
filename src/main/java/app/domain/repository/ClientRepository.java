@@ -20,6 +20,10 @@ public interface ClientRepository extends JpaRepository<Client, Long>, ClientRep
     @Query("SELECT c FROM Client c WHERE c.id = :id")
     Optional<Client> findByIdForUpdate(@Param("id") Long id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM Client c WHERE c.id IN (SELECT v.client.id FROM Visit v WHERE v.status = app.domain.model.VisitStatus.IN_PROGRESS) ORDER BY c.id")
+    List<Client> lockClientsWithActiveVisits();
+
     @Query("SELECT DISTINCT c FROM Client c LEFT JOIN FETCH c.memberships ORDER BY c.id")
     List<Client> findAllWithMemberships();
 

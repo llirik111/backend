@@ -14,8 +14,12 @@ public record MembershipResponse(
         int frozenDays, LocalDate freezeStartDate, BigDecimal price, Instant createdAt
 ) {
     public static MembershipResponse fromDomain(Membership m) {
+        return fromDomain(m, LocalDate.now());
+    }
+
+    public static MembershipResponse fromDomain(Membership m, LocalDate referenceDate) {
         return new MembershipResponse(
-                m.getId(), m.getClientId(), m.getType(), m.getEffectiveStatus(LocalDate.now()),
+                m.getId(), m.getClientId(), m.getType(), m.getEffectiveStatus(referenceDate),
                 m.getStartDate(), m.getEndDate(), m.getTotalVisits(), m.getRemainingVisits(),
                 m.getFrozenDays(), m.getFreezeStartDate(), m.getPrice(), m.getCreatedAt()
         );

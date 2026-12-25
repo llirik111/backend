@@ -126,7 +126,7 @@ public class SecurityApiIntegrationTest {
     }
 
     @Test
-    void testUserIsolationCrossUserTransferAdminOperationsAndImmutableStateOnForbidden() throws Exception {
+    void testUserIsolationTariffEnforcementCrossUserTransferAndAdminOperations() throws Exception {
         AppUser admin = userService.ensureAdminUser("admin", "admin123");
         AppUser alice = userService.register("alice", "alice123");
         AppUser bob = userService.register("bob", "bob12345");
@@ -150,8 +150,22 @@ public class SecurityApiIntegrationTest {
         mockMvc.perform(post("/api/memberships")
                         .with(httpBasic("alice", "alice123"))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"clientId\":" + aliceClientId + ",\"type\":\"UNLIMITED\",\"durationDays\":30,\"price\":3500}"))
-                .andExpect(status().isCreated());
+                        .content("{\"clientId\":" + aliceClientId + ",\"type\":\"UNLIMITED\",\"durationDays\":30,\"price\":0}"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/memberships")
+                        .with(httpBasic("alice", "alice123"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"clientId\":" + aliceClientId + ",\"type\":\"UNLIMITED\",\"durationDays\":3650}"))
+                .andExpect(status().isBadRequest());
+        assertTrue(membershipRepository.findByClientId(aliceClientId).isEmpty());
+
+        mockMvc.perform(post("/api/memberships")
+                        .with(httpBasic("alice", "alice123"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"clientId\":" + aliceClientId + ",\"type\":\"UNLIMITED\",\"durationDays\":30}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.price").value(4500.00));
         Long aliceMembershipId = membershipRepository.findByClientId(aliceClientId).get(0).getId();
 
         mockMvc.perform(get("/api/clients").with(httpBasic("bob", "bob12345")))
@@ -190,7 +204,7 @@ public class SecurityApiIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"price\":0}"))
                 .andExpect(status().isForbidden());
-        assertEquals(0, BigDecimal.valueOf(3500).compareTo(membershipRepository.findById(aliceMembershipId).orElseThrow().getPrice()));
+        assertEquals(0, BigDecimal.valueOf(4500).compareTo(membershipRepository.findById(aliceMembershipId).orElseThrow().getPrice()));
 
         mockMvc.perform(post("/api/clients/seed").with(httpBasic("alice", "alice123")))
                 .andExpect(status().isForbidden());
@@ -223,7 +237,9 @@ public class SecurityApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalUsers").value(3))
                 .andExpect(jsonPath("$.totalClients").value(2))
-                .andExpect(jsonPath("$.activeVisits").value(1));
+                .andExpect(jsonPath("$.activeVisits").value(1))
+                .andExpect(jsonPath("$.occupiedLockers").value(1))
+                .andExpect(jsonPath("$.availableLockers").value(99));
 
         mockMvc.perform(get("/api/admin/users")
                         .with(httpBasic("admin", "admin123"))
@@ -249,9 +265,7 @@ public class SecurityApiIntegrationTest {
                 .andExpect(jsonPath("$.role").value("USER"));
 
         mockMvc.perform(post("/api/admin/visits/force-checkout")
-                        .with(httpBasic("admin", "admin123"))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{}"))
+                        .with(httpBasic("admin", "admin123")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.closedVisits").value(1));
         assertEquals(VisitStatus.COMPLETED, visitRepository.findByClientId(bobClientId).get(0).getStatus());
@@ -350,7 +364,7 @@ public class SecurityApiIntegrationTest {
                     mockMvc.perform(post("/api/memberships")
                                     .with(httpBasic(username, "pass12345"))
                                     .contentType(MediaType.APPLICATION_JSON)
-                                    .content("{\"clientId\":" + clientId + ",\"type\":\"VISIT_BASED\",\"totalVisits\":3,\"durationDays\":30,\"price\":2000}"))
+                                    .content("{\"clientId\":" + clientId + ",\"type\":\"VISIT_BASED\",\"totalVisits\":3,\"durationDays\":30}"))
                             .andExpect(status().isCreated());
 
                     Long membershipId = membershipRepository.findByClientId(clientId).get(0).getId();

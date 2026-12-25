@@ -1,23 +1,34 @@
 package app.storage;
 
+import app.domain.model.Client;
 import app.domain.model.Visit;
 import app.domain.model.VisitStatus;
 import app.domain.repository.VisitRepository;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Collectors;
 
 public class InMemoryVisitRepository {
     private final Map<Long, Visit> visits = new ConcurrentHashMap<>();
     private final AtomicLong idSequence = new AtomicLong(1);
     public final AtomicInteger lockerQueryCalls = new AtomicInteger(0);
+
+    public Set<Long> activeClientIds() {
+        return visits.values().stream()
+                .filter(v -> v.getStatus() == VisitStatus.IN_PROGRESS && v.getClientId() != null)
+                .map(Visit::getClientId)
+                .collect(Collectors.toSet());
+    }
 
     public Visit save(Visit visit) {
         if (visit.getId() == null) {
@@ -42,21 +53,24 @@ public class InMemoryVisitRepository {
     public void acquireLockerAllocationLock() {
     }
 
+    public long[] countActiveVisitsAndOccupiedLockers() {
+        List<Visit> active = visits.values().stream()
+                .filter(v -> v.getStatus() == VisitStatus.IN_PROGRESS)
+                .toList();
+        long occupied = active.stream()
+                .map(Visit::getLockerNumber)
+                .filter(l -> l != null)
+                .distinct()
+                .count();
+        return new long[]{active.size(), occupied};
+    }
+
     public Optional<Visit> findById(Long id) {
         return Optional.ofNullable(visits.get(id));
     }
 
     public Optional<Long> findClientIdById(Long id) {
         return findById(id).map(Visit::getClientId);
-    }
-
-    public List<Long> findActiveClientIds() {
-        return visits.values().stream()
-                .filter(v -> v.getStatus() == VisitStatus.IN_PROGRESS && v.getClientId() != null)
-                .map(Visit::getClientId)
-                .distinct()
-                .sorted()
-                .toList();
     }
 
     public Optional<Visit> findWithDetailsById(Long id) {
@@ -67,9 +81,10 @@ public class InMemoryVisitRepository {
         return findById(id);
     }
 
-    public List<Visit> findAllActiveForUpdate() {
+    public List<Visit> findActiveByClientsForUpdate(List<Client> clients) {
+        Set<Long> clientIds = clients.stream().map(Client::getId).collect(Collectors.toSet());
         return visits.values().stream()
-                .filter(v -> v.getStatus() == VisitStatus.IN_PROGRESS)
+                .filter(v -> v.getStatus() == VisitStatus.IN_PROGRESS && clientIds.contains(v.getClientId()))
                 .sorted((a, b) -> a.getId().compareTo(b.getId()))
                 .toList();
     }
@@ -121,6 +136,14 @@ public class InMemoryVisitRepository {
     public boolean existsByMembershipId(Long membershipId) {
         if (membershipId == null) return false;
         return visits.values().stream().anyMatch(v -> membershipId.equals(v.getMembershipId()));
+    }
+
+    public boolean existsByMembershipIdInPeriod(Long membershipId, LocalDateTime from, LocalDateTime to) {
+        if (membershipId == null || from == null || to == null) return false;
+        return visits.values().stream()
+                .anyMatch(v -> membershipId.equals(v.getMembershipId())
+                        && !v.getEntryTime().isBefore(from)
+                        && v.getEntryTime().isBefore(to));
     }
 
     public boolean existsActiveByClientId(Long clientId) {

@@ -24,6 +24,16 @@ public class VisitRepositoryImpl implements VisitRepositoryCustom {
     }
 
     @Override
+    public long[] countActiveVisitsAndOccupiedLockers() {
+        Object[] row = (Object[]) entityManager.createQuery(
+                "SELECT COUNT(v), COUNT(DISTINCT v.lockerNumber) FROM Visit v WHERE v.status = app.domain.model.VisitStatus.IN_PROGRESS"
+        ).getSingleResult();
+        long activeVisits = row[0] != null ? ((Number) row[0]).longValue() : 0L;
+        long occupiedLockers = row[1] != null ? ((Number) row[1]).longValue() : 0L;
+        return new long[]{activeVisits, occupiedLockers};
+    }
+
+    @Override
     public List<Visit> findByFilter(Long ownerId, Long clientId, VisitStatus status) {
         CriteriaBuilder cb = entityManager.getCriteriaBuilder();
         CriteriaQuery<Visit> cq = cb.createQuery(Visit.class);

@@ -17,6 +17,7 @@ import app.storage.InMemoryClientRepository;
 import app.storage.InMemoryMembershipRepository;
 import app.storage.InMemoryUserRepository;
 import app.storage.InMemoryVisitRepository;
+import app.storage.MutableClock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -36,18 +37,23 @@ public class ClientServiceTest {
     private MembershipRepository membershipRepository;
     private VisitRepository visitRepository;
     private UserRepository userRepository;
+    private MutableClock clock;
     private ClientService clientService;
     private GymOperationService gymOperationService;
 
     @BeforeEach
     void setUp() {
-        clientRepository = InMemoryClientRepository.create();
+        InMemoryClientRepository rawClients = new InMemoryClientRepository();
+        InMemoryVisitRepository rawVisits = new InMemoryVisitRepository();
+        rawClients.setActiveClientIdsSupplier(rawVisits::activeClientIds);
+        clientRepository = InMemoryClientRepository.create(rawClients);
         membershipRepository = InMemoryMembershipRepository.create();
-        visitRepository = InMemoryVisitRepository.create();
+        visitRepository = InMemoryVisitRepository.create(rawVisits);
         userRepository = InMemoryUserRepository.create();
+        clock = MutableClock.atNoonToday();
         Actor.Provider actorProvider = () -> Actor.admin(null);
         clientService = new ClientService(clientRepository, membershipRepository, visitRepository, userRepository, actorProvider);
-        gymOperationService = new GymOperationService(membershipRepository, visitRepository, clientRepository, userRepository, clientService, actorProvider);
+        gymOperationService = new GymOperationService(membershipRepository, visitRepository, clientRepository, userRepository, clientService, actorProvider, clock);
     }
 
     @Test
@@ -112,19 +118,22 @@ public class ClientServiceTest {
         clientService.deleteClient(clean.getId());
         assertThrows(NotFoundException.class, () -> clientService.getClient(clean.getId()));
 
+        LocalDate today = LocalDate.now(clock);
         Client c = clientService.createClient("Ivan Ivanov", "+79991112233", "ivan@test.com", LocalDate.of(1990, 1, 1));
-        Membership m = membershipRepository.save(UnlimitedMembership.create(c, LocalDate.now(), 30, BigDecimal.valueOf(1000)));
+        Membership m = membershipRepository.save(UnlimitedMembership.create(c, today, 30, BigDecimal.valueOf(1000)));
         assertThrows(ConflictException.class, () -> clientService.deleteClient(c.getId()));
 
-        gymOperationService.freezeMembership(m.getId(), 5, LocalDate.now());
+        gymOperationService.freezeMembership(m.getId(), 5);
         assertThrows(ConflictException.class, () -> clientService.deleteClient(c.getId()));
 
-        Visit visit = visitRepository.save(Visit.start(c, m, LocalDateTime.now(), "L-101"));
+        clock.advanceDays(1);
+        gymOperationService.unfreezeMembership(m.getId());
+
+        Visit visit = visitRepository.save(Visit.start(c, m, LocalDateTime.now(clock), "L-101"));
         assertThrows(ConflictException.class, () -> clientService.deleteClient(c.getId()));
 
-        visit.complete(LocalDateTime.now().plusHours(1));
-        gymOperationService.unfreezeMembership(m.getId(), LocalDate.now().plusDays(1));
-        m.cancel();
+        visit.complete(LocalDateTime.now(clock).plusHours(1));
+        m.cancel(LocalDate.now(clock));
         assertThrows(ConflictException.class, () -> clientService.deleteClient(c.getId()));
     }
 
@@ -132,7 +141,7 @@ public class ClientServiceTest {
     void testGetAndListFiltering() {
         Client c1 = clientService.createClient("Ivan Ivanov", "+79991112233", "ivan@test.com", LocalDate.of(1990, 1, 1));
         Client c2 = clientService.createClient("Anna Petrova", "+79994445566", "anna_petrova@test.com", LocalDate.of(1995, 5, 5));
-        Client c3 = clientService.createClient("Sergey Petrov", "+79995556677", "sergey_petrov@test.com", LocalDate.of(1992, 6, 6));
+        clientService.createClient("Sergey Petrov", "+79995556677", "sergey_petrov@test.com", LocalDate.of(1992, 6, 6));
         clientService.blockClient(c2.getId());
 
         assertEquals(c1.getId(), clientService.getClient(c1.getId()).getId());

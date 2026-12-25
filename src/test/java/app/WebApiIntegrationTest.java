@@ -95,11 +95,14 @@ public class WebApiIntegrationTest {
 
         Long clientId = clientRepository.findByEmailIgnoreCase("http@test.com").orElseThrow().getId();
 
+        String todayStr = LocalDate.now().toString();
         mockMvc.perform(post("/api/memberships")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"clientId\":" + clientId + ",\"type\":\"UNLIMITED\",\"durationDays\":30,\"price\":4000}"))
+                        .content("{\"clientId\":" + clientId + ",\"type\":\"UNLIMITED\",\"startDate\":\"" + todayStr + "\",\"endDate\":\"" + todayStr + "\",\"durationDays\":1,\"price\":4000}"))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.type").value("UNLIMITED"));
+                .andExpect(jsonPath("$.type").value("UNLIMITED"))
+                .andExpect(jsonPath("$.startDate").value(todayStr))
+                .andExpect(jsonPath("$.endDate").value(todayStr));
 
         Long membershipId = membershipRepository.findByClientId(clientId).get(0).getId();
 
@@ -112,11 +115,10 @@ public class WebApiIntegrationTest {
         mockMvc.perform(delete("/api/clients/" + clientId))
                 .andExpect(status().isConflict());
 
-        mockMvc.perform(post("/api/memberships/" + membershipId + "/unfreeze")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{}"))
+        mockMvc.perform(post("/api/memberships/" + membershipId + "/unfreeze"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("ACTIVE"));
+                .andExpect(jsonPath("$.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.endDate").value(todayStr));
 
         mockMvc.perform(post("/api/memberships/" + membershipId + "/check-in")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -131,9 +133,7 @@ public class WebApiIntegrationTest {
                 .andExpect(jsonPath("$.clientId").value(clientId))
                 .andExpect(jsonPath("$.membershipId").value(membershipId));
 
-        mockMvc.perform(post("/api/visits/" + visitId + "/check-out")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{}"))
+        mockMvc.perform(post("/api/visits/" + visitId + "/check-out"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("COMPLETED"));
 
@@ -181,7 +181,7 @@ public class WebApiIntegrationTest {
     }
 
     @Test
-    void testExpiredMembershipHandlingAndFiltering() throws Exception {
+    void testExpiredMembershipHandlingAndSpoofedVisitTimeRejection() throws Exception {
         mockMvc.perform(post("/api/clients")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"fullName\":\"Owner One\",\"phone\":\"+79991000001\",\"email\":\"o1@test.com\",\"birthDate\":\"1990-01-01\"}"))
@@ -201,6 +201,11 @@ public class WebApiIntegrationTest {
                 .andExpect(jsonPath("$.status").value("EXPIRED"));
 
         Long mId = membershipRepository.findByClientId(c1).get(0).getId();
+
+        mockMvc.perform(post("/api/memberships/" + mId + "/check-in")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"visitTime\":\"2020-01-15T12:00:00\"}"))
+                .andExpect(status().isUnprocessableContent());
 
         mockMvc.perform(get("/api/memberships").param("status", "EXPIRED"))
                 .andExpect(status().isOk())
@@ -222,7 +227,7 @@ public class WebApiIntegrationTest {
 
         mockMvc.perform(post("/api/memberships/" + mId + "/freeze")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"days\":5,\"requestDate\":\"2020-01-10\"}"))
+                        .content("{\"days\":5}"))
                 .andExpect(status().isConflict());
     }
 }

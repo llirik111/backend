@@ -7,7 +7,6 @@ import app.domain.service.ClientService;
 import app.domain.service.GymOperationService;
 import app.domain.service.UserService;
 import app.http.dto.AuthRequest;
-import app.http.dto.CheckOutRequest;
 import app.http.dto.ClientResponse;
 import app.http.dto.UserResponse;
 import jakarta.validation.Valid;
@@ -22,7 +21,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -108,8 +106,7 @@ public class UserController {
 
     @PostMapping("/api/admin/visits/force-checkout")
     @PreAuthorize("hasRole('ADMIN')")
-    public Map<String, Integer> forceCheckout(@RequestBody(required = false) CheckOutRequest req) {
-        LocalDateTime exitTime = req != null ? req.exitTime() : null;
-        return Map.of("closedVisits", gymOperationService.forceCheckoutActiveVisits(exitTime));
+    public Map<String, Integer> forceCheckout() {
+        return Map.of("closedVisits", gymOperationService.forceCheckoutActiveVisits());
     }
 }

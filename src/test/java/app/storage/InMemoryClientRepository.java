@@ -11,12 +11,19 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 
 public class InMemoryClientRepository {
     private final Map<Long, Client> clients = new ConcurrentHashMap<>();
     private final AtomicLong idSequence = new AtomicLong(1);
+    private Supplier<Set<Long>> activeClientIdsSupplier = Set::of;
+
+    public void setActiveClientIdsSupplier(Supplier<Set<Long>> supplier) {
+        this.activeClientIdsSupplier = supplier != null ? supplier : Set::of;
+    }
 
     public Client save(Client client) {
         if (client.getId() == null) {
@@ -36,6 +43,14 @@ public class InMemoryClientRepository {
 
     public Optional<Client> findByIdForUpdate(Long id) {
         return findById(id);
+    }
+
+    public List<Client> lockClientsWithActiveVisits() {
+        Set<Long> activeIds = activeClientIdsSupplier.get();
+        return clients.values().stream()
+                .filter(c -> activeIds.contains(c.getId()))
+                .sorted((a, b) -> a.getId().compareTo(b.getId()))
+                .toList();
     }
 
     public Optional<Client> findByPhone(String phone) {
@@ -102,7 +117,10 @@ public class InMemoryClientRepository {
     }
 
     public static ClientRepository create() {
-        InMemoryClientRepository target = new InMemoryClientRepository();
+        return create(new InMemoryClientRepository());
+    }
+
+    public static ClientRepository create(InMemoryClientRepository target) {
         return (ClientRepository) Proxy.newProxyInstance(
                 ClientRepository.class.getClassLoader(),
                 new Class<?>[]{ClientRepository.class},

@@ -1,7 +1,5 @@
 BASE_URL="http://localhost:8080"
 TODAY=$(date +%Y-%m-%d)
-CHECK_IN_TIME="${TODAY}T12:00:00"
-CHECK_OUT_TIME="${TODAY}T15:00:00"
 
 curl -s -X POST "${BASE_URL}/api/auth/register" \
   -H "Content-Type: application/json; charset=utf-8" \
@@ -39,11 +37,11 @@ curl -s -u admin:admin123 -X POST "${BASE_URL}/api/clients/6/block"
 
 curl -s -u alexey:password123 -X POST "${BASE_URL}/api/memberships" \
   -H "Content-Type: application/json" \
-  -d "{\"clientId\":1,\"type\":\"UNLIMITED\",\"startDate\":\"${TODAY}\",\"durationDays\":30,\"price\":4500}"
+  -d "{\"clientId\":1,\"type\":\"UNLIMITED\",\"startDate\":\"${TODAY}\",\"durationDays\":30}"
 
 curl -s -u katya:password123 -X POST "${BASE_URL}/api/memberships" \
   -H "Content-Type: application/json" \
-  -d "{\"clientId\":2,\"type\":\"VISIT_BASED\",\"startDate\":\"${TODAY}\",\"durationDays\":60,\"totalVisits\":10,\"price\":3500}"
+  -d "{\"clientId\":2,\"type\":\"VISIT_BASED\",\"startDate\":\"${TODAY}\",\"durationDays\":60,\"totalVisits\":10}"
 
 curl -s -u admin:admin123 -X POST "${BASE_URL}/api/memberships" \
   -H "Content-Type: application/json" \
@@ -55,7 +53,7 @@ curl -s -u admin:admin123 -X POST "${BASE_URL}/api/memberships" \
 
 curl -s -u admin:admin123 -X POST "${BASE_URL}/api/memberships/4/freeze" \
   -H "Content-Type: application/json" \
-  -d "{\"days\":14,\"requestDate\":\"${TODAY}\"}"
+  -d "{\"days\":14}"
 
 curl -s -u admin:admin123 -X POST "${BASE_URL}/api/memberships" \
   -H "Content-Type: application/json" \
@@ -63,12 +61,10 @@ curl -s -u admin:admin123 -X POST "${BASE_URL}/api/memberships" \
 
 curl -s -u alexey:password123 -X POST "${BASE_URL}/api/memberships/1/check-in" \
   -H "Content-Type: application/json" \
-  -d "{\"visitTime\":\"${CHECK_IN_TIME}\",\"preferredLocker\":\"L-101\"}"
+  -d '{"preferredLocker":"L-101"}'
 
 curl -s -u katya:password123 -X POST "${BASE_URL}/api/memberships/2/check-in" \
   -H "Content-Type: application/json" \
-  -d "{\"visitTime\":\"${CHECK_IN_TIME}\",\"preferredLocker\":\"L-102\"}"
+  -d '{"preferredLocker":"L-102"}'
 
-curl -s -u katya:password123 -X POST "${BASE_URL}/api/visits/2/check-out" \
-  -H "Content-Type: application/json" \
-  -d "{\"exitTime\":\"${CHECK_OUT_TIME}\"}"
+curl -s -u katya:password123 -X POST "${BASE_URL}/api/visits/2/check-out"

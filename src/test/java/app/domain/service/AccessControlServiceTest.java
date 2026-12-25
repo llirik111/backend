@@ -23,6 +23,7 @@ import app.storage.InMemoryClientRepository;
 import app.storage.InMemoryMembershipRepository;
 import app.storage.InMemoryUserRepository;
 import app.storage.InMemoryVisitRepository;
+import app.storage.MutableClock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -30,7 +31,6 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -48,6 +48,7 @@ public class AccessControlServiceTest {
     private VisitRepository visitRepository;
     private UserRepository userRepository;
     private PasswordEncoder passwordEncoder;
+    private MutableClock clock;
     private AtomicReference<Actor> currentActor;
     private UserService userService;
     private ClientService clientService;
@@ -60,18 +61,22 @@ public class AccessControlServiceTest {
 
     @BeforeEach
     void setUp() {
-        clientRepository = InMemoryClientRepository.create();
+        InMemoryClientRepository rawClients = new InMemoryClientRepository();
+        InMemoryVisitRepository rawVisits = new InMemoryVisitRepository();
+        rawClients.setActiveClientIdsSupplier(rawVisits::activeClientIds);
+        clientRepository = InMemoryClientRepository.create(rawClients);
         membershipRepository = InMemoryMembershipRepository.create();
-        visitRepository = InMemoryVisitRepository.create();
+        visitRepository = InMemoryVisitRepository.create(rawVisits);
         userRepository = InMemoryUserRepository.create();
         passwordEncoder = new BCryptPasswordEncoder(4);
+        clock = MutableClock.atNoonToday();
         currentActor = new AtomicReference<>(new Actor(null, null));
         Actor.Provider actorProvider = currentActor::get;
 
         userService = new UserService(userRepository, passwordEncoder, actorProvider);
         clientService = new ClientService(clientRepository, membershipRepository, visitRepository, userRepository, actorProvider);
-        membershipService = new MembershipService(membershipRepository, visitRepository, clientService, actorProvider);
-        gymOperationService = new GymOperationService(membershipRepository, visitRepository, clientRepository, userRepository, clientService, actorProvider);
+        membershipService = new MembershipService(membershipRepository, visitRepository, clientService, actorProvider, clock);
+        gymOperationService = new GymOperationService(membershipRepository, visitRepository, clientRepository, userRepository, clientService, actorProvider, clock);
 
         alice = userService.register("alice", "alicePass1");
         bob = userService.register("bob", "bobPass1");
@@ -112,6 +117,26 @@ public class AccessControlServiceTest {
     }
 
     @Test
+    void testUserCannotIssueFreeOrTenYearOrBackdatedMembership() {
+        currentActor.set(Actor.user(alice.getId()));
+        Client aliceClient = clientService.createClient("Alice", "+79991119999", "alice99@test.com", LocalDate.of(1995, 3, 10));
+        LocalDate today = LocalDate.now(clock);
+
+        assertThrows(ForbiddenException.class, () ->
+                membershipService.createMembership(aliceClient.getId(), MembershipType.UNLIMITED, today, 30, null, BigDecimal.ZERO));
+        assertThrows(ForbiddenException.class, () ->
+                membershipService.createMembership(aliceClient.getId(), MembershipType.UNLIMITED, today, 30, null, BigDecimal.valueOf(100)));
+        assertThrows(ValidationException.class, () ->
+                membershipService.createMembership(aliceClient.getId(), MembershipType.UNLIMITED, today, 3650, null, null));
+        assertThrows(ValidationException.class, () ->
+                membershipService.createMembership(aliceClient.getId(), MembershipType.UNLIMITED, today.minusDays(1), 30, null, null));
+        assertTrue(membershipService.listMemberships(null, null, null).isEmpty());
+
+        Membership pricedByTariff = membershipService.createMembership(aliceClient.getId(), MembershipType.UNLIMITED, today, 30, null, null);
+        assertEquals(0, new BigDecimal("4500.00").compareTo(pricedByTariff.getPrice()));
+    }
+
+    @Test
     void testUnauthenticatedAccessRejectedWithoutMutatingState() {
         currentActor.set(new Actor(null, null));
         assertThrows(UnauthorizedException.class, () ->
@@ -122,12 +147,13 @@ public class AccessControlServiceTest {
 
     @Test
     void testResourceOwnershipIsolationAndUnchangedStateOnForbidden() {
+        LocalDate today = LocalDate.now(clock);
         currentActor.set(Actor.user(alice.getId()));
         Client aliceClient = clientService.createClient("Alice Smith", "+79991110001", "alice@test.com", LocalDate.of(1995, 3, 10), "L-105");
         assertEquals(alice.getId(), aliceClient.getOwnerId());
         Membership aliceMembership = membershipService.createMembership(
-                aliceClient.getId(), MembershipType.VISIT_BASED, LocalDate.now(), 30, 5, BigDecimal.valueOf(2500));
-        Visit aliceVisit = gymOperationService.checkIn(aliceMembership.getId(), LocalDate.now().atTime(12, 0), null);
+                aliceClient.getId(), MembershipType.VISIT_BASED, today, 30, 5, null);
+        Visit aliceVisit = gymOperationService.checkIn(aliceMembership.getId(), null);
 
         currentActor.set(Actor.user(bob.getId()));
         Client bobClient = clientService.createClient("Bob Jones", "+79992220002", "bob@test.com", LocalDate.of(1993, 7, 20));
@@ -143,14 +169,14 @@ public class AccessControlServiceTest {
                 clientService.updateClient(aliceClient.getId(), "Hacked", "+79991110001", "hacked@test.com", LocalDate.of(1995, 3, 10)));
         assertThrows(ForbiddenException.class, () -> clientService.deleteClient(aliceClient.getId()));
         assertThrows(ForbiddenException.class, () ->
-                membershipService.createMembership(aliceClient.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(1000)));
+                membershipService.createMembership(aliceClient.getId(), MembershipType.UNLIMITED, today, 30, null, null));
         assertThrows(ForbiddenException.class, () -> membershipService.listMemberships(aliceClient.getId(), null, null));
         assertThrows(ForbiddenException.class, () -> membershipService.getMembership(aliceMembership.getId()));
         assertThrows(ForbiddenException.class, () -> membershipService.cancelMembership(aliceMembership.getId()));
         assertThrows(ForbiddenException.class, () -> membershipService.deleteMembership(aliceMembership.getId()));
         assertThrows(ForbiddenException.class, () -> membershipService.transferMembership(aliceMembership.getId(), bobClient.getId()));
-        assertThrows(ForbiddenException.class, () -> gymOperationService.freezeMembership(aliceMembership.getId(), 5, LocalDate.now()));
-        assertThrows(ForbiddenException.class, () -> gymOperationService.checkOut(aliceVisit.getId(), LocalDate.now().atTime(13, 0)));
+        assertThrows(ForbiddenException.class, () -> gymOperationService.freezeMembership(aliceMembership.getId(), 5));
+        assertThrows(ForbiddenException.class, () -> gymOperationService.checkOut(aliceVisit.getId()));
         assertThrows(ForbiddenException.class, () -> gymOperationService.getVisit(aliceVisit.getId()));
         assertThrows(ForbiddenException.class, () -> gymOperationService.listVisits(aliceClient.getId(), null));
 
@@ -166,10 +192,11 @@ public class AccessControlServiceTest {
 
     @Test
     void testCrossUserDomainMembershipTransferByOwner() {
+        LocalDate today = LocalDate.now(clock);
         currentActor.set(Actor.user(alice.getId()));
         Client aliceClient = clientService.createClient("Alice", "+79991110011", "alice11@test.com", LocalDate.of(1995, 1, 1));
         Membership giftMembership = membershipService.createMembership(
-                aliceClient.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(3000));
+                aliceClient.getId(), MembershipType.UNLIMITED, today, 30, null, null);
 
         currentActor.set(Actor.user(bob.getId()));
         Client bobClient = clientService.createClient("Bob", "+79992220022", "bob22@test.com", LocalDate.of(1992, 2, 2));
@@ -183,12 +210,13 @@ public class AccessControlServiceTest {
 
         currentActor.set(Actor.user(bob.getId()));
         assertEquals(1, membershipService.listMemberships(null, null, null).size());
-        Visit bobVisit = gymOperationService.checkIn(giftMembership.getId(), LocalDateTime.now(), "L-120");
+        Visit bobVisit = gymOperationService.checkIn(giftMembership.getId(), "L-120");
         assertEquals(bobClient.getId(), bobVisit.getClientId());
     }
 
     @Test
     void testAdminServiceManagementAndLegacyUnownedDataAdoption() {
+        LocalDate today = LocalDate.now(clock);
         Client legacyClient = clientRepository.save(
                 Client.create("Legacy Member", "+79990009988", "legacy@test.com", LocalDate.of(1988, 4, 12)));
         assertNull(legacyClient.getOwnerId());
@@ -200,7 +228,7 @@ public class AccessControlServiceTest {
         assertThrows(ForbiddenException.class, () -> clientService.assignOwner(legacyClient.getId(), alice.getId()));
         assertThrows(ForbiddenException.class, () -> clientService.seed(5, 1));
         assertThrows(ForbiddenException.class, () -> gymOperationService.getStats());
-        assertThrows(ForbiddenException.class, () -> gymOperationService.forceCheckoutActiveVisits(null));
+        assertThrows(ForbiddenException.class, () -> gymOperationService.forceCheckoutActiveVisits());
 
         currentActor.set(Actor.admin(admin.getId()));
         assertEquals(1, clientService.listClients(null, null).size());
@@ -212,17 +240,17 @@ public class AccessControlServiceTest {
         currentActor.set(Actor.user(alice.getId()));
         assertEquals(1, clientService.listClients(null, null).size());
         Membership m = membershipService.createMembership(
-                legacyClient.getId(), MembershipType.UNLIMITED, LocalDate.now(), 30, null, BigDecimal.valueOf(3500));
+                legacyClient.getId(), MembershipType.UNLIMITED, today, 30, null, null);
         assertThrows(ForbiddenException.class, () ->
-                membershipService.updateMembership(m.getId(), LocalDate.now().plusDays(90), BigDecimal.ZERO));
-        gymOperationService.checkIn(m.getId(), LocalDate.now().atTime(12, 0), "L-108");
+                membershipService.updateMembership(m.getId(), today.plusDays(90), BigDecimal.ZERO));
+        gymOperationService.checkIn(m.getId(), "L-108");
 
         currentActor.set(Actor.admin(admin.getId()));
         Map<String, Object> beforeClose = gymOperationService.getStats();
         assertEquals(1L, beforeClose.get("activeVisits"));
         assertEquals(1, beforeClose.get("occupiedLockers"));
 
-        assertEquals(1, gymOperationService.forceCheckoutActiveVisits(null));
+        assertEquals(1, gymOperationService.forceCheckoutActiveVisits());
         assertEquals(0L, gymOperationService.getStats().get("activeVisits"));
     }
 }

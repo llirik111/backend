@@ -39,7 +39,7 @@ public class DaytimeMembership extends UnlimitedMembership {
     public static DaytimeMembership create(Client client, LocalDate startDate, int durationDays, BigDecimal price) {
         validateDurationDays(durationDays);
         LocalDate start = startDate != null ? startDate : LocalDate.now();
-        return new DaytimeMembership(null, client, MembershipStatus.ACTIVE, start, start.plusDays(durationDays), 0, null, price, Instant.now());
+        return new DaytimeMembership(null, client, MembershipStatus.ACTIVE, start, start.plusDays(durationDays - 1L), 0, null, price, Instant.now());
     }
 
     public static DaytimeMembership create(Long clientId, LocalDate startDate, int durationDays, BigDecimal price) {
