@@ -30,7 +30,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -62,8 +61,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.reset;
 
-@SpringBootTest
-public class DatabaseIntegrationTest {
+public class DatabaseIntegrationTest extends AbstractPostgresIntegrationTest {
 
     @Autowired
     private ClientRepository clientRepository;
@@ -316,36 +314,55 @@ public class DatabaseIntegrationTest {
 
     @Test
     void testFlywayMigrationPreservesExistingDataAcrossV1ToV4() throws Exception {
-        String url = "jdbc:h2:mem:migration_verify;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1";
-        Flyway v1Flyway = Flyway.configure()
-                .dataSource(url, "sa", "")
-                .locations("classpath:db/migration")
-                .target("1")
-                .load();
-        v1Flyway.migrate();
-
-        try (Connection conn = DriverManager.getConnection(url, "sa", "");
+        String url = POSTGRES.getJdbcUrl();
+        String user = POSTGRES.getUsername();
+        String pass = POSTGRES.getPassword();
+        try (Connection conn = DriverManager.getConnection(url, user, pass);
              Statement st = conn.createStatement()) {
-            st.execute("INSERT INTO clients (full_name, phone, email, birth_date) VALUES ('Legacy Client', '+79990001234', 'legacy@test.com', '1988-05-10')");
-            st.execute("INSERT INTO memberships (client_id, type, start_date, end_date, price) VALUES (1, 'UNLIMITED', '2026-01-01', '2026-12-31', 5000.00)");
+            st.execute("DROP SCHEMA IF EXISTS migration_verify CASCADE");
+            st.execute("CREATE SCHEMA migration_verify");
         }
 
-        Flyway latestFlyway = Flyway.configure()
-                .dataSource(url, "sa", "")
-                .locations("classpath:db/migration")
-                .load();
-        latestFlyway.migrate();
+        try {
+            Flyway v1Flyway = Flyway.configure()
+                    .dataSource(url, user, pass)
+                    .schemas("migration_verify")
+                    .defaultSchema("migration_verify")
+                    .locations("classpath:db/migration")
+                    .target("1")
+                    .load();
+            v1Flyway.migrate();
 
-        try (Connection conn = DriverManager.getConnection(url, "sa", "");
-             Statement st = conn.createStatement();
-             ResultSet rs = st.executeQuery("SELECT full_name, preferred_locker, owner_id FROM clients WHERE id = 1")) {
-            assertTrue(rs.next());
-            assertEquals("Legacy Client", rs.getString("full_name"));
-            assertNull(rs.getString("preferred_locker"));
-            assertNull(rs.getObject("owner_id"));
-            st.execute("INSERT INTO users (username, password_hash, role, enabled) VALUES ('legacy_owner', '$2a$10$hash', '" + Role.USER.name() + "', TRUE)");
-            st.execute("UPDATE clients SET owner_id = 1 WHERE id = 1");
-            st.execute("INSERT INTO visits (client_id, membership_id, entry_time, locker_number, active_locker, active_client_id) VALUES (1, 1, CURRENT_TIMESTAMP, 'L-101', 'L-101', 1)");
+            try (Connection conn = DriverManager.getConnection(url, user, pass);
+                 Statement st = conn.createStatement()) {
+                st.execute("INSERT INTO migration_verify.clients (full_name, phone, email, birth_date) VALUES ('Legacy Client', '+79990001234', 'legacy@test.com', '1988-05-10')");
+                st.execute("INSERT INTO migration_verify.memberships (client_id, type, start_date, end_date, price) VALUES (1, 'UNLIMITED', '2026-01-01', '2026-12-31', 5000.00)");
+            }
+
+            Flyway latestFlyway = Flyway.configure()
+                    .dataSource(url, user, pass)
+                    .schemas("migration_verify")
+                    .defaultSchema("migration_verify")
+                    .locations("classpath:db/migration")
+                    .load();
+            latestFlyway.migrate();
+
+            try (Connection conn = DriverManager.getConnection(url, user, pass);
+                 Statement st = conn.createStatement();
+                 ResultSet rs = st.executeQuery("SELECT full_name, preferred_locker, owner_id FROM migration_verify.clients WHERE id = 1")) {
+                assertTrue(rs.next());
+                assertEquals("Legacy Client", rs.getString("full_name"));
+                assertNull(rs.getString("preferred_locker"));
+                assertNull(rs.getObject("owner_id"));
+                st.execute("INSERT INTO migration_verify.users (username, password_hash, role, enabled) VALUES ('legacy_owner', '$2a$10$hash', '" + Role.USER.name() + "', TRUE)");
+                st.execute("UPDATE migration_verify.clients SET owner_id = 1 WHERE id = 1");
+                st.execute("INSERT INTO migration_verify.visits (client_id, membership_id, entry_time, locker_number, active_locker, active_client_id) VALUES (1, 1, CURRENT_TIMESTAMP, 'L-101', 'L-101', 1)");
+            }
+        } finally {
+            try (Connection conn = DriverManager.getConnection(url, user, pass);
+                 Statement st = conn.createStatement()) {
+                st.execute("DROP SCHEMA IF EXISTS migration_verify CASCADE");
+            }
         }
     }
 
