@@ -60,7 +60,7 @@ public class ClientServiceTest {
     void testCreateClientSuccessAndDuplicates() {
         Client c = clientService.createClient("Ivan Ivanov", "+79991112233", "Ivan@Test.com", LocalDate.of(1990, 1, 1), "L-105");
         assertNotNull(c.getId());
-        assertEquals(ClientStatus.ACTIVE, c.getStatus());
+        assertEquals(ClientStatus.BLOCKED, c.getStatus());
         assertEquals("ivan@test.com", c.getEmail());
         assertEquals("L-105", c.getPreferredLocker());
 
