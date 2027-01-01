@@ -8,8 +8,12 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+  checks: write
+
 jobs:
-  build-and-test:
+  build:
     name: Build, Test & Package
     runs-on: ubuntu-latest
 
@@ -28,121 +32,36 @@ jobs:
         run: mvn -B -ntp test-compile
 
       - name: Run unit tests
-        run: |
-          mkdir -p target/test-reports/unit
-          status=0
-          mvn -B -ntp test "-Dtest=!*IntegrationTest" || status=$?
-          cp -r target/surefire-reports/* target/test-reports/unit/ 2>/dev/null || true
-          exit $status
+        id: unit-tests
+        run: mvn -B -ntp test
 
-      - name: Run integration tests (Testcontainers PostgreSQL 18)
-        run: |
-          rm -rf target/surefire-reports
-          mkdir -p target/test-reports/integration
-          status=0
-          mvn -B -ntp test "-Dtest=*IntegrationTest" || status=$?
-          cp -r target/surefire-reports/* target/test-reports/integration/ 2>/dev/null || true
-          exit $status
+      - name: Run integration tests
+        id: integration-tests
+        run: mvn -B -ntp failsafe:integration-test failsafe:verify
 
       - name: Build executable JAR
         run: mvn -B -ntp package -DskipTests
 
-      - name: Publish test report summary
-        if: always()
-        run: |
-          python3 - << 'EOF'
-          import glob, html, os, xml.etree.ElementTree as ET
+      - name: Publish JUnit test report
+        if: always() && (steps.unit-tests.outcome == 'success' || steps.unit-tests.outcome == 'failure')
+        uses: mikepenz/action-junit-report@v6
+        with:
+          report_paths: 'target/*-reports/TEST-*.xml'
+          check_name: JUnit Test Report
+          detailed_summary: true
+          include_passed: true
+          include_time_in_summary: true
+          failed_summary_logs: true
+          fail_on_parse_error: true
+          require_tests: true
 
-          suites = []
-          failures_detail = []
-          stages = [
-              ("Unit", "target/test-reports/unit/TEST-*.xml"),
-              ("Integration", "target/test-reports/integration/TEST-*.xml"),
-          ]
-          for stage, pattern in stages:
-              for path in sorted(glob.glob(pattern)):
-                  tree = ET.parse(path)
-                  root = tree.getroot()
-                  name = root.attrib.get("name", os.path.basename(path))
-                  tests = int(root.attrib.get("tests", 0))
-                  failures = int(root.attrib.get("failures", 0))
-                  errors = int(root.attrib.get("errors", 0))
-                  skipped = int(root.attrib.get("skipped", 0))
-                  time_s = float(root.attrib.get("time", 0.0))
-                  passed = tests - failures - errors - skipped
-                  ok = (failures == 0 and errors == 0)
-                  suites.append((stage, name, tests, passed, failures, errors, time_s, ok))
-                  for tc in root.findall("testcase"):
-                      for tag in ("failure", "error"):
-                          node = tc.find(tag)
-                          if node is not None:
-                              tc_name = f"{tc.attrib.get('classname', name)}.{tc.attrib.get('name', '')}"
-                              msg = node.attrib.get("message", "")
-                              body = (node.text or "").strip()
-                              failures_detail.append((tc_name, msg, body))
-
-          total_tests = sum(s[2] for s in suites)
-          total_passed = sum(s[3] for s in suites)
-          total_failed = sum(s[4] + s[5] for s in suites)
-
-          md = ["## Test Execution Report", ""]
-          if not suites:
-              md.append("_No JUnit XML reports were generated (compilation may have failed before test execution)._")
-          else:
-              md.append(f"**Total:** {total_tests} | **Passed:** {total_passed} | **Failed/Errors:** {total_failed}")
-              md.append("")
-              md.append("| Stage | Test Suite | Tests | Passed | Failures | Errors | Time (s) | Status |")
-              md.append("|---|---|---:|---:|---:|---:|---:|:---:|")
-              for stage, name, tests, passed, failures, errors, time_s, ok in suites:
-                  badge = "PASS" if ok else "FAIL"
-                  md.append(f"| {stage} | `{name}` | {tests} | {passed} | {failures} | {errors} | {time_s:.3f} | **{badge}** |")
-              if failures_detail:
-                  md.append("")
-                  md.append("### Failed Test Details")
-                  for tc_name, msg, body in failures_detail:
-                      md.append(f"#### `{tc_name}`")
-                      if msg:
-                          md.append(f"- **Message:** `{msg}`")
-                      if body:
-                          md.append("```text")
-                          md.append(body[:3000])
-                          md.append("```")
-
-          os.makedirs("target/test-reports", exist_ok=True)
-          summary_text = "\n".join(md) + "\n"
-          with open("target/test-reports/test-summary.md", "w", encoding="utf-8") as f:
-              f.write(summary_text)
-
-          step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
-          if step_summary:
-              with open(step_summary, "a", encoding="utf-8") as f:
-                  f.write(summary_text)
-
-          rows_html = "".join(
-              f"<tr><td>{html.escape(s[0])}</td><td>{html.escape(s[1])}</td><td>{s[2]}</td>"
-              f"<td>{s[3]}</td><td>{s[4]}</td><td>{s[5]}</td><td>{s[6]:.3f}</td>"
-              f"<td>{'PASS' if s[7] else 'FAIL'}</td></tr>"
-              for s in suites
-          )
-          html_doc = (
-              "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Test Report</title>"
-              "<style>body{font-family:sans-serif;margin:24px}table{border-collapse:collapse;width:100%}"
-              "th,td{border:1px solid #ccc;padding:8px;text-align:left}th{background:#f5f5f5}</style></head><body>"
-              f"<h1>Test Execution Report</h1><p>Total: {total_tests}, Passed: {total_passed}, Failed/Errors: {total_failed}</p>"
-              f"<table><thead><tr><th>Stage</th><th>Suite</th><th>Tests</th><th>Passed</th><th>Failures</th><th>Errors</th><th>Time (s)</th><th>Status</th></tr></thead>"
-              f"<tbody>{rows_html}</tbody></table></body></html>"
-          )
-          with open("target/test-reports/test-report.html", "w", encoding="utf-8") as f:
-              f.write(html_doc)
-          EOF
-
-      - name: Upload test results
-        if: always()
+      - name: Upload test reports
+        if: always() && (steps.unit-tests.outcome == 'success' || steps.unit-tests.outcome == 'failure')
         uses: actions/upload-artifact@v4
         with:
-          name: test-results
-          path: target/test-reports/
-          if-no-files-found: warn
+          name: test-reports
+          path: target/*-reports/
+          if-no-files-found: error
 
       - name: Upload executable JAR
         if: success()
